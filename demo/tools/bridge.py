@@ -30,8 +30,15 @@ sys.path.insert(0, str(ROOT / "server"))
 from app.payload import (  # noqa: E402
     FrameStream,
     BleChunkReassembler,
+    ImuFrame,
     PayloadError,
+    StatusFrame,
+    TemperatureFrame,
     decode_frame,
+    crc16_ccitt_false,
+    encode_imu,
+    encode_status,
+    encode_temperature,
 )
 
 SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
@@ -315,7 +322,8 @@ class ReplayTransport:
         self.device_name = "replay"
         self.device_address = str(self.path)
         self.mtu = 247
-        self._chunks: list[bytes] = []
+        self._frames: list[bytes] = []
+        self._counts: dict[int, int] = {}
 
     @staticmethod
     def _split_frames(data: bytes) -> list[bytes]:
@@ -348,19 +356,67 @@ class ReplayTransport:
         frames = self._split_frames(data)
         if not frames:
             raise RuntimeError(f"no telemetry frames in {self.path}")
-        self._chunks = []
-        for frame in frames:
-            if self.framing == "ble":
-                self._chunks.extend(self._chunk(frame))
-            else:
-                self._chunks.append(frame)
-        log.info("replay loaded %d frames from %s", len(frames), self.path)
+
+        # A capture can repeat frames with the same sequence number. Rebuild
+        # each frame with a fresh per-type counter so replay looks like a live
+        # stream and the receiver's gap statistics stay meaningful.
+        counters: dict[int, int] = {}
+        rebuilt: list[bytes] = []
+        for raw in frames:
+            frame = decode_frame(raw)
+            kind = frame.header.type
+            sequence = counters.get(kind, frame.header.sequence_number)
+            counters[kind] = (sequence + 1) % 0x10000
+            header = frame.header
+            if isinstance(frame, ImuFrame):
+                raw = encode_imu(
+                    header.device_id, sequence, header.timestamp, header.uptime_ms,
+                    frame.tick, frame.rows, header.flags,
+                )
+            elif isinstance(frame, TemperatureFrame):
+                raw = encode_temperature(
+                    header.device_id, sequence, header.timestamp, header.uptime_ms,
+                    frame.ambient_c, frame.object_c, frame.sensor_status, header.flags,
+                )
+            elif isinstance(frame, StatusFrame):
+                raw = encode_status(
+                    header.device_id, sequence, header.timestamp, header.uptime_ms,
+                    frame.led_state, frame.beacon_flags, frame.flashes_total,
+                    frame.flashes_remaining, frame.last_command, frame.last_result,
+                    frame.battery_mv, frame.error_code, header.flags,
+                )
+            rebuilt.append(raw)
+
+        self._frames = rebuilt
+        self._counts = {}
+        for frame in rebuilt:
+            kind = frame[2]
+            self._counts[kind] = self._counts.get(kind, 0) + 1
+        log.info("replay loaded %d frames from %s", len(rebuilt), self.path)
+
+    @staticmethod
+    def _with_sequence(frame: bytes, sequence: int) -> bytes:
+        data = bytearray(frame)
+        data[10:12] = (sequence % 0x10000).to_bytes(2, "big")
+        data[-2:] = crc16_ccitt_false(bytes(data[:-2])).to_bytes(2, "big")
+        return bytes(data)
 
     async def chunks(self) -> AsyncIterator[bytes]:
+        offsets: dict[int, int] = {}
         while True:
-            for chunk in self._chunks:
-                yield chunk
-                await asyncio.sleep(self.interval)
+            for frame in self._frames:
+                kind = frame[2]
+                sequence = int.from_bytes(frame[10:12], "big") + offsets.get(kind, 0)
+                patched = self._with_sequence(frame, sequence)
+                if self.framing == "ble":
+                    for chunk in self._chunk(patched):
+                        yield chunk
+                        await asyncio.sleep(self.interval)
+                else:
+                    yield patched
+                    await asyncio.sleep(self.interval)
+            for kind, count in self._counts.items():
+                offsets[kind] = offsets.get(kind, 0) + count
             if not self.loop:
                 return
 

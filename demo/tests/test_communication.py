@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -16,7 +17,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import test_payload as golden  # noqa: E402
-from bridge import Bridge  # noqa: E402
+from app.payload import BleChunkReassembler, decode_frame  # noqa: E402
+from bridge import Bridge, ReplayTransport  # noqa: E402
 from receiver import TelemetryReceiver  # noqa: E402
 
 
@@ -196,6 +198,23 @@ class CommunicationTests(unittest.IsolatedAsyncioTestCase):
 
         await self.push(golden.STATUS_HEX)
         await self.wait_until(lambda: self.bridge.stats.state == "connected", 2.0)
+
+    async def test_replay_sequence_continuity(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            capture = Path(temp_dir) / "capture.bin"
+            capture.write_bytes(bytes.fromhex(golden.IMU_HEX) * 3)
+            transport = ReplayTransport(capture, interval=0.0, loop=False)
+            await transport.connect()
+
+            reassembler = BleChunkReassembler()
+            sequences: list[int] = []
+            async for chunk in transport.chunks():
+                for raw in reassembler.feed(chunk):
+                    sequences.append(decode_frame(raw).header.sequence_number)
+                if len(sequences) >= 3:
+                    break
+
+        self.assertEqual(sequences, [1234, 1235, 1236])
 
 
 if __name__ == "__main__":
