@@ -46,6 +46,7 @@ constexpr uint32_t kErrorCycleMs = 3000;
 constexpr uint8_t kCommandNone = 0;
 constexpr uint8_t kCommandBeacon = 1;
 constexpr uint8_t kCommandPred = 2;
+constexpr uint8_t kCommandTimeSync = 3;
 
 constexpr uint8_t kResultOk = 0;
 constexpr uint8_t kResultRejected = 1;
@@ -104,6 +105,12 @@ uint8_t lastResult = kResultOk;
 
 char rxLine[64];
 size_t rxLen = 0;
+
+char serialLine[64];
+size_t serialLen = 0;
+
+int64_t timeOffsetMs = 0;
+bool timeValid = false;
 
 portMUX_TYPE g_commandMux = portMUX_INITIALIZER_UNLOCKED;
 char g_pendingCommand[64];
@@ -253,8 +260,11 @@ void sendFrame(const uint8_t *frame, size_t length) {
 }
 
 uint64_t currentTimestampMs() {
-    // Time sync lands in a later COM-01 commit; until then the frame says 0.
-    return 0;
+    if (!timeValid) {
+        return 0;
+    }
+    const int64_t now = (int64_t)millis() + timeOffsetMs;
+    return now > 0 ? (uint64_t)now : 0;
 }
 
 void flushImu(bool partial) {
@@ -393,6 +403,38 @@ void processCommand(const char *line) {
         lastCommand = kCommandBeacon;
         lastResult = kResultOk;
         statusDirty = true;
+        return;
+    }
+
+    if (strncmp(line, "TIME:", 5) == 0) {
+        char *end = nullptr;
+        const long long value = strtoll(line + 5, &end, 10);
+        if (end == line + 5 || value <= 0) {
+            lastCommand = kCommandTimeSync;
+            lastResult = kResultRejected;
+            statusDirty = true;
+            return;
+        }
+        timeOffsetMs = (int64_t)value - (int64_t)millis();
+        timeValid = true;
+        lastCommand = kCommandTimeSync;
+        lastResult = kResultOk;
+        statusDirty = true;
+    }
+}
+
+void serviceSerialCommands() {
+    while (Serial.available() > 0) {
+        const char ch = (char)Serial.read();
+        if (ch == '\n' || ch == '\r') {
+            if (serialLen > 0) {
+                serialLine[serialLen] = '\0';
+                processCommand(serialLine);
+                serialLen = 0;
+            }
+        } else if (serialLen < sizeof(serialLine) - 1) {
+            serialLine[serialLen++] = ch;
+        }
     }
 }
 
@@ -578,6 +620,7 @@ void loop() {
         processCommand(line);
     }
 
+    serviceSerialCommands();
     serviceLed();
 
     const uint32_t nowUs = micros();

@@ -126,8 +126,9 @@ The CRC covers the 25-byte header and the body; it is appended as a big-endian
   envelope: `0x01` starts a frame, `0x02` continues it, each chunk carries at
   most `MTU - 4` payload bytes. The receiver concatenates chunks until it has
   the full frame, then decodes.
-- **Commands** (ASCII, newline-terminated, same RX path as telemetry):
-  `PRED:<label>`, `BEACON:<n>`, `TIME:<unix_ms>`.
+- **Commands** (ASCII, newline-terminated, over the BLE RX characteristic or
+  USB serial): `PRED:<label>`, `BEACON:<n>`, `TIME:<unix_ms>`. `TIME` stores a
+  `millis()` offset; `timestamp` stays `0` until the first sync.
 
 ## Activity
 
