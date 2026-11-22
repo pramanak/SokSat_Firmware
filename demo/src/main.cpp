@@ -56,6 +56,8 @@ uint16_t nextTick = 0;
 uint32_t lastSampleMs = 0;
 
 uint16_t imuSequence = 0;
+uint16_t temperatureSequence = 0;
+uint32_t lastTemperatureVersion = 0;
 uint32_t nextSampleUs = 0;
 
 bool mpuReady = false;
@@ -79,9 +81,10 @@ struct TemperatureReading {
     float object_c;
     bool valid;
     uint32_t at_ms;
+    uint32_t version;
 };
 
-TemperatureReading g_temperature{0.0f, 0.0f, false, 0};
+TemperatureReading g_temperature{0.0f, 0.0f, false, 0, 0};
 portMUX_TYPE g_temperatureMux = portMUX_INITIALIZER_UNLOCKED;
 
 uint8_t blinksForLabel(const char *label) {
@@ -290,6 +293,33 @@ void serviceLed() {
     }
 }
 
+void flushTemperature() {
+    TemperatureReading reading;
+    taskENTER_CRITICAL(&g_temperatureMux);
+    reading = g_temperature;
+    taskEXIT_CRITICAL(&g_temperatureMux);
+
+    if (reading.version == lastTemperatureVersion) {
+        return;
+    }
+    lastTemperatureVersion = reading.version;
+
+    const uint8_t sensorStatus =
+        reading.valid ? (telemetry::kTempAmbientValid | telemetry::kTempObjectValid) : 0;
+    const int16_t ambient = reading.valid ? telemetry::centiCelsius(reading.ambient_c) : 0;
+    const int16_t object = reading.valid ? telemetry::centiCelsius(reading.object_c) : 0;
+
+    const size_t length = telemetry::encodeTemperature(
+        frameBuffer, sizeof(frameBuffer), deviceId, temperatureSequence,
+        currentTimestampMs(), millis(), ambient, object, sensorStatus, 0);
+    if (length == 0) {
+        return;
+    }
+
+    sendFrame(frameBuffer, length);
+    ++temperatureSequence;
+}
+
 void mlxTask(void *) {
     for (;;) {
         float ambient = 0.0f;
@@ -301,6 +331,7 @@ void mlxTask(void *) {
         g_temperature.object_c = object;
         g_temperature.valid = ok;
         g_temperature.at_ms = millis();
+        ++g_temperature.version;
         taskEXIT_CRITICAL(&g_temperatureMux);
 
         vTaskDelay(pdMS_TO_TICKS(1000));
@@ -407,6 +438,8 @@ void loop() {
     if (rowCount > 0 && (millis() - lastSampleMs) >= kIdleFlushMs) {
         flushImu(true);
     }
+
+    flushTemperature();
 
     delay(1);
 }
