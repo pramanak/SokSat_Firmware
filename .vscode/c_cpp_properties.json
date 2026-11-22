@@ -1,0 +1,19 @@
+{
+  "version": 4,
+  "configurations": [
+    {
+      "name": "STM32WLE5",
+      "compilerPath": "arm-none-eabi-gcc",
+      "intelliSenseMode": "gcc-arm",
+      "cStandard": "c11",
+      "defines": ["STM32WLE5xx", "USE_HAL_DRIVER"],
+      "includePath": [
+        "${workspaceFolder}/Soksat_v1.1/Core/Inc",
+        "${workspaceFolder}/Soksat_v1.1/Drivers/STM32WLxx_HAL_Driver/Inc",
+        "${workspaceFolder}/Soksat_v1.1/Drivers/STM32WLxx_HAL_Driver/Inc/Legacy",
+        "${workspaceFolder}/Soksat_v1.1/Drivers/CMSIS/Device/ST/STM32WLxx/Include",
+        "${workspaceFolder}/Soksat_v1.1/Drivers/CMSIS/Include"
+      ]
+    }
+  ]
+}

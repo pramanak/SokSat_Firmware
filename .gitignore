@@ -1,0 +1,80 @@
+# Prerequisites
+*.d
+
+# Object files
+*.o
+*.ko
+*.obj
+*.elf
+
+# Linker output
+*.ilk
+*.map
+*.exp
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Libraries
+*.lib
+*.a
+*.la
+*.lo
+
+# Shared objects (inc. Windows DLLs)
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Kernel Module Compile Results
+*.mod*
+*.cmd
+.tmp_versions/
+modules.order
+Module.symvers
+Mkfile.old
+dkms.conf
+
+# debug information files
+*.dwo
+
+# STM32CubeIDE generated build files
+Soksat_v1.1/Debug/
+Soksat_v1.1/Release/
+*.bin
+*.list
+*.lst
+*.srec
+*.cyclo
+
+# IDE local state
+Soksat_v1.1/.settings/
+.metadata/
+
+# VS Code: share only the IntelliSense config
+.vscode/*
+!.vscode/c_cpp_properties.json
+
+# Python bytecode from the host tools
+__pycache__/
+*.pyc
+
+# OS junk
+.DS_Store
+Thumbs.db
