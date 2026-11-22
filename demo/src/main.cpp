@@ -1,12 +1,78 @@
 #include <Arduino.h>
+#include <BLE2902.h>
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEUtils.h>
 #include <Wire.h>
+#include <esp_mac.h>
+#include <MPU6050.h>
+#include <string.h>
+#include <strings.h>
+
+extern "C" {
+#include "mlx90632_depends.h"
+}
 
 #include "mlx_sensor.h"
+#include "telemetry_packet.h"
 
 namespace {
 
+constexpr char kDeviceName[] = "ESP32-IMU";
+constexpr char kServiceUuid[] = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+constexpr char kRxUuid[] = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+constexpr char kTxUuid[] = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
+constexpr uint32_t kSamplePeriodUs = 40000;  // 25 Hz
+constexpr uint32_t kIdleFlushMs = 1000;
+constexpr uint8_t kLedPin = 2;
+
+constexpr uint16_t kPredBlinkOnMs = 60;
+constexpr uint16_t kPredBlinkOffMs = 60;
+constexpr uint16_t kHeartbeatMs = 100;
+constexpr uint32_t kHeartbeatCycleMs = 2000;
+constexpr uint16_t kErrorBlinkOnMs = 80;
+constexpr uint16_t kErrorBlinkOffMs = 80;
+constexpr uint8_t kErrorBlinks = 5;
+constexpr uint32_t kErrorCycleMs = 3000;
+
+MPU6050 mpu;
 MlxSensor mlx;
 SemaphoreHandle_t i2cMutex = nullptr;
+
+BLEServer *bleServer = nullptr;
+BLECharacteristic *txChar = nullptr;
+volatile bool deviceConnected = false;
+volatile bool restartAdvertising = false;
+
+uint8_t deviceId[6] = {0};
+
+uint8_t frameBuffer[telemetry::kImuFrameSize];
+uint8_t chunkBuffer[telemetry::kImuFrameSize + 1];
+
+telemetry::ImuSample rows[telemetry::kImuMaxRows];
+uint8_t rowCount = 0;
+uint16_t nextTick = 0;
+uint32_t lastSampleMs = 0;
+
+uint16_t imuSequence = 0;
+uint32_t nextSampleUs = 0;
+
+bool mpuReady = false;
+uint32_t mpuRetryAt = 0;
+
+char rxLine[64];
+size_t rxLen = 0;
+
+volatile uint8_t pendingBlinks = 0;
+uint8_t predBlinksRemaining = 0;
+bool predBlinkOn = false;
+uint32_t predBlinkNextMs = 0;
+
+uint32_t bgCycleStart = 0;
+uint8_t bgBlinksDone = 0;
+bool bgBlinkOn = false;
+uint32_t bgBlinkNextMs = 0;
 
 struct TemperatureReading {
     float ambient_c;
@@ -18,16 +84,217 @@ struct TemperatureReading {
 TemperatureReading g_temperature{0.0f, 0.0f, false, 0};
 portMUX_TYPE g_temperatureMux = portMUX_INITIALIZER_UNLOCKED;
 
+uint8_t blinksForLabel(const char *label) {
+    if (!strcasecmp(label, "still")) return 1;
+    if (!strcasecmp(label, "walking")) return 3;
+    if (!strcasecmp(label, "running")) return 4;
+    return 5;
+}
+
+void handleCommand(const char *line) {
+    if (strncmp(line, "PRED:", 5) != 0) return;
+    const char *label = line + 5;
+    while (*label == ' ') label++;
+    pendingBlinks = blinksForLabel(label);
+}
+
+class ServerCallbacks : public BLEServerCallbacks {
+    void onConnect(BLEServer *) override { deviceConnected = true; }
+    void onDisconnect(BLEServer *) override {
+        deviceConnected = false;
+        restartAdvertising = true;
+    }
+};
+
+class RxCallbacks : public BLECharacteristicCallbacks {
+    void onWrite(BLECharacteristic *characteristic) override {
+        String value = characteristic->getValue();
+        for (size_t index = 0; index < value.length(); ++index) {
+            const char ch = value[index];
+            if (ch == '\n' || ch == '\r') {
+                if (rxLen > 0) {
+                    rxLine[rxLen] = '\0';
+                    handleCommand(rxLine);
+                    rxLen = 0;
+                }
+            } else if (rxLen < sizeof(rxLine) - 1) {
+                rxLine[rxLen++] = ch;
+            }
+        }
+    }
+};
+
+bool mpuSampleNonZero() {
+    int16_t ax, ay, az, gx, gy, gz;
+    mpu.getMotion6(&ax, &ay, &az, &gx, &gy, &gz);
+    return ax != 0 || ay != 0 || az != 0 || gx != 0 || gy != 0 || gz != 0;
+}
+
+bool initMpu() {
+    if (!mpu.testConnection()) {
+        return false;
+    }
+    mpu.initialize();
+    for (uint8_t attempt = 0; attempt < 5; ++attempt) {
+        mpu.reset();
+        delay(150);
+        mpu.setSleepEnabled(false);
+        mpu.setClockSource(MPU6050_CLOCK_PLL_XGYRO);
+        mpu.setRate(9);  // 1 kHz / (1 + 9) = 100 Hz internal
+        mpu.setDLPFMode(MPU6050_DLPF_BW_20);
+        mpu.setFullScaleAccelRange(MPU6050_ACCEL_FS_2);
+        mpu.setFullScaleGyroRange(MPU6050_GYRO_FS_250);
+        delay(100);
+        if (mpuSampleNonZero()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void setupBle() {
+    BLEDevice::init(kDeviceName);
+    BLEDevice::setMTU(247);
+    bleServer = BLEDevice::createServer();
+    bleServer->setCallbacks(new ServerCallbacks());
+
+    BLEService *service = bleServer->createService(kServiceUuid);
+    txChar = service->createCharacteristic(kTxUuid, BLECharacteristic::PROPERTY_NOTIFY);
+    txChar->addDescriptor(new BLE2902());
+
+    BLECharacteristic *rxChar = service->createCharacteristic(
+        kRxUuid, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+    rxChar->setCallbacks(new RxCallbacks());
+    service->start();
+
+    BLEAdvertising *advertising = BLEDevice::getAdvertising();
+    advertising->addServiceUUID(kServiceUuid);
+    advertising->setScanResponse(true);
+    BLEDevice::startAdvertising();
+    Serial.println("BLE advertising as ESP32-IMU");
+}
+
+void sendFrame(const uint8_t *frame, size_t length) {
+    Serial.write(frame, length);
+
+    if (!deviceConnected || txChar == nullptr || bleServer == nullptr) {
+        return;
+    }
+
+    uint16_t mtu = bleServer->getPeerMTU(bleServer->getConnId());
+    if (mtu < 23) {
+        mtu = 23;
+    }
+    const size_t maxPayload = (size_t)mtu - 3;
+
+    if (length <= maxPayload) {
+        txChar->setValue(frame, length);
+        txChar->notify();
+        return;
+    }
+
+    const size_t chunkPayload = maxPayload - 1;  // one byte for the envelope
+    size_t offset = 0;
+    bool first = true;
+    while (offset < length) {
+        const size_t remaining = length - offset;
+        const size_t take = remaining < chunkPayload ? remaining : chunkPayload;
+        chunkBuffer[0] = first ? 0x01 : 0x02;
+        memcpy(&chunkBuffer[1], frame + offset, take);
+        txChar->setValue(chunkBuffer, take + 1);
+        txChar->notify();
+        offset += take;
+        first = false;
+        if (offset < length) {
+            delay(8);
+        }
+    }
+}
+
+uint64_t currentTimestampMs() {
+    // Time sync lands in a later COM-01 commit; until then the frame says 0.
+    return 0;
+}
+
+void flushImu(bool partial) {
+    if (rowCount == 0) {
+        return;
+    }
+
+    const uint16_t newestTick = (uint16_t)(nextTick - 1);
+    const size_t length = telemetry::encodeImu(
+        frameBuffer, sizeof(frameBuffer), deviceId, imuSequence, currentTimestampMs(),
+        millis(), newestTick, rows, rowCount, 0);
+    if (length == 0) {
+        rowCount = 0;
+        return;
+    }
+
+    sendFrame(frameBuffer, length);
+    ++imuSequence;
+    rowCount = 0;
+
+    if (partial) {
+        Serial.println("[IMU] partial batch flushed");
+    }
+}
+
+void serviceLed() {
+    const uint32_t now = millis();
+
+    if (predBlinksRemaining > 0) {
+        if (static_cast<int32_t>(now - predBlinkNextMs) >= 0) {
+            predBlinkOn = !predBlinkOn;
+            digitalWrite(kLedPin, predBlinkOn ? HIGH : LOW);
+            if (predBlinkOn) {
+                predBlinkNextMs = now + kPredBlinkOnMs;
+            } else {
+                --predBlinksRemaining;
+                predBlinkNextMs = now + kPredBlinkOffMs;
+            }
+        }
+        return;
+    }
+
+    if (deviceConnected) {
+        digitalWrite(kLedPin, LOW);
+        return;
+    }
+
+    const uint8_t burstCount = mpuReady ? 1 : kErrorBlinks;
+    const uint16_t onMs = mpuReady ? kHeartbeatMs : kErrorBlinkOnMs;
+    const uint16_t offMs = mpuReady ? kHeartbeatMs : kErrorBlinkOffMs;
+    const uint32_t cycleMs = mpuReady ? kHeartbeatCycleMs : kErrorCycleMs;
+
+    if (static_cast<int32_t>(now - bgCycleStart) >= static_cast<int32_t>(cycleMs)) {
+        bgCycleStart = now;
+        bgBlinksDone = 0;
+        bgBlinkOn = false;
+        bgBlinkNextMs = now;
+    }
+
+    if (bgBlinksDone >= burstCount) {
+        digitalWrite(kLedPin, LOW);
+        return;
+    }
+
+    if (static_cast<int32_t>(now - bgBlinkNextMs) >= 0) {
+        bgBlinkOn = !bgBlinkOn;
+        digitalWrite(kLedPin, bgBlinkOn ? HIGH : LOW);
+        if (bgBlinkOn) {
+            bgBlinkNextMs = now + onMs;
+        } else {
+            ++bgBlinksDone;
+            bgBlinkNextMs = now + offMs;
+        }
+    }
+}
+
 void mlxTask(void *) {
     for (;;) {
         float ambient = 0.0f;
         float object = 0.0f;
-        bool ok = false;
-
-        if (xSemaphoreTake(i2cMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-            ok = mlx.read(ambient, object);
-            xSemaphoreGive(i2cMutex);
-        }
+        const bool ok = mlx.read(ambient, object);
 
         taskENTER_CRITICAL(&g_temperatureMux);
         g_temperature.ambient_c = ambient;
@@ -42,15 +309,39 @@ void mlxTask(void *) {
 
 }  // namespace
 
+extern "C" void soksat_i2c_lock(void) {
+    if (i2cMutex != nullptr) {
+        xSemaphoreTake(i2cMutex, portMAX_DELAY);
+    }
+}
+
+extern "C" void soksat_i2c_unlock(void) {
+    if (i2cMutex != nullptr) {
+        xSemaphoreGive(i2cMutex);
+    }
+}
+
 void setup() {
     Serial.begin(115200);
-    delay(300);
-
-    Serial.println("Soksat Human Demo collar");
+    pinMode(kLedPin, OUTPUT);
+    digitalWrite(kLedPin, HIGH);
+    delay(1000);
+    digitalWrite(kLedPin, LOW);
 
     Wire.begin(21, 22);
     Wire.setClock(100000);
     i2cMutex = xSemaphoreCreateMutex();
+    mlx90632_set_bus_lock(soksat_i2c_lock, soksat_i2c_unlock);
+
+    esp_read_mac(deviceId, ESP_MAC_WIFI_STA);
+    Serial.printf("Soksat Human Demo collar %02X:%02X:%02X:%02X:%02X:%02X\n", deviceId[0],
+                  deviceId[1], deviceId[2], deviceId[3], deviceId[4], deviceId[5]);
+
+    mpuReady = initMpu();
+    if (!mpuReady) {
+        mpuRetryAt = millis() + 2000;
+        Serial.println("MPU6050 not ready - will retry");
+    }
 
     if (mlx.begin()) {
         Serial.println("MLX90632 ready");
@@ -58,26 +349,64 @@ void setup() {
         Serial.printf("MLX90632 init failed: %s\n", mlx.lastError());
     }
 
+    setupBle();
     xTaskCreatePinnedToCore(mlxTask, "mlx", 6144, nullptr, 1, nullptr, 0);
+
+    nextSampleUs = micros();
+    lastSampleMs = millis();
 }
 
 void loop() {
-    static uint32_t last_log_ms = 0;
-    if (millis() - last_log_ms >= 1000) {
-        last_log_ms = millis();
+    if (restartAdvertising) {
+        restartAdvertising = false;
+        delay(500);
+        BLEDevice::startAdvertising();
+        Serial.println("BLE re-advertising");
+    }
 
-        TemperatureReading reading;
-        taskENTER_CRITICAL(&g_temperatureMux);
-        reading = g_temperature;
-        taskEXIT_CRITICAL(&g_temperatureMux);
+    if (!mpuReady && millis() >= mpuRetryAt) {
+        mpuReady = initMpu();
+        mpuRetryAt = mpuReady ? 0 : millis() + 2000;
+        Serial.println(mpuReady ? "MPU6050 recovered" : "MPU6050 retry failed");
+    }
 
-        if (reading.valid) {
-            Serial.printf("MLX ambient=%.2f C object=%.2f C\n", reading.ambient_c,
-                          reading.object_c);
-        } else {
-            Serial.printf("MLX reading invalid: %s\n", mlx.lastError());
+    if (pendingBlinks > 0) {
+        predBlinksRemaining = pendingBlinks;
+        pendingBlinks = 0;
+        predBlinkOn = false;
+        predBlinkNextMs = millis();
+    }
+
+    serviceLed();
+
+    const uint32_t nowUs = micros();
+    if (static_cast<int32_t>(nowUs - nextSampleUs) >= 0) {
+        nextSampleUs += kSamplePeriodUs;
+        if (static_cast<int32_t>(nowUs - nextSampleUs) >
+            static_cast<int32_t>(kSamplePeriodUs * 5)) {
+            nextSampleUs = nowUs + kSamplePeriodUs;
+        }
+
+        if (mpuReady) {
+            telemetry::ImuSample sample{};
+            soksat_i2c_lock();
+            mpu.getMotion6(&sample.ax, &sample.ay, &sample.az, &sample.gx, &sample.gy,
+                           &sample.gz);
+            soksat_i2c_unlock();
+
+            rows[rowCount++] = sample;
+            ++nextTick;
+            lastSampleMs = millis();
+
+            if (rowCount >= telemetry::kImuMaxRows) {
+                flushImu(false);
+            }
         }
     }
 
-    delay(10);
+    if (rowCount > 0 && (millis() - lastSampleMs) >= kIdleFlushMs) {
+        flushImu(true);
+    }
+
+    delay(1);
 }

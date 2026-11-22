@@ -23,4 +23,12 @@ void mlx90632_sleep_us(int min_range, int max_range);
 /** Delay in milliseconds. */
 void mlx90632_sleep_ms(int msecs);
 
+/**
+ * Optional bus-lock hooks. The application can install a mutex so a complete
+ * register transaction stays atomic when another task shares the I2C bus.
+ */
+typedef void (*mlx90632_bus_lock_fn)(void);
+void mlx90632_set_bus_lock(mlx90632_bus_lock_fn lock_fn,
+                           mlx90632_bus_lock_fn unlock_fn);
+
 #endif /* MLX90632_DEPENDS_H */
