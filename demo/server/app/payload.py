@@ -537,9 +537,11 @@ class FrameStream:
     def buffered(self) -> int:
         return len(self._buffer)
 
-    def feed(self, data: bytes) -> list[Frame]:
+    def feed_raw(self, data: bytes) -> list[tuple[bytes, Frame]]:
+        """Incrementally parse frames and keep the original wire bytes."""
+
         self._buffer += data
-        frames: list[Frame] = []
+        frames: list[tuple[bytes, Frame]] = []
         while True:
             index = self._buffer.find(MAGIC)
             if index < 0:
@@ -559,10 +561,13 @@ class FrameStream:
                 del self._buffer[0]
                 continue
             del self._buffer[:total]
-            frames.append(frame)
+            frames.append((candidate, frame))
         if len(self._buffer) > 4 * MAX_BODY_LEN:
             self._buffer.clear()
         return frames
+
+    def feed(self, data: bytes) -> list[Frame]:
+        return [frame for _raw, frame in self.feed_raw(data)]
 
 
 class BleChunkReassembler:
