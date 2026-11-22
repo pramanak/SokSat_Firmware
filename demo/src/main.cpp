@@ -6,6 +6,7 @@
 #include <Wire.h>
 #include <esp_mac.h>
 #include <MPU6050.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -29,12 +30,25 @@ constexpr uint8_t kLedPin = 2;
 
 constexpr uint16_t kPredBlinkOnMs = 60;
 constexpr uint16_t kPredBlinkOffMs = 60;
+constexpr uint16_t kBeaconOnMs = 100;
+constexpr uint16_t kBeaconOffMs = 150;
+constexpr uint32_t kBeaconGapMs = 1000;
+constexpr uint32_t kBeaconWindowMs = 60000;
+constexpr uint8_t kBeaconMaxFlashes = 10;
+
 constexpr uint16_t kHeartbeatMs = 100;
 constexpr uint32_t kHeartbeatCycleMs = 2000;
 constexpr uint16_t kErrorBlinkOnMs = 80;
 constexpr uint16_t kErrorBlinkOffMs = 80;
 constexpr uint8_t kErrorBlinks = 5;
 constexpr uint32_t kErrorCycleMs = 3000;
+
+constexpr uint8_t kCommandNone = 0;
+constexpr uint8_t kCommandBeacon = 1;
+constexpr uint8_t kCommandPred = 2;
+
+constexpr uint8_t kResultOk = 0;
+constexpr uint8_t kResultRejected = 1;
 
 MPU6050 mpu;
 MlxSensor mlx;
@@ -44,6 +58,7 @@ BLEServer *bleServer = nullptr;
 BLECharacteristic *txChar = nullptr;
 volatile bool deviceConnected = false;
 volatile bool restartAdvertising = false;
+volatile bool statusDirty = true;
 
 uint8_t deviceId[6] = {0};
 
@@ -57,24 +72,42 @@ uint32_t lastSampleMs = 0;
 
 uint16_t imuSequence = 0;
 uint16_t temperatureSequence = 0;
+uint16_t statusSequence = 0;
 uint32_t lastTemperatureVersion = 0;
+uint32_t lastStatusMs = 0;
 uint32_t nextSampleUs = 0;
 
 bool mpuReady = false;
+bool mlxReady = false;
 uint32_t mpuRetryAt = 0;
 
-char rxLine[64];
-size_t rxLen = 0;
-
-volatile uint8_t pendingBlinks = 0;
+/* LED state, only touched from loop(). */
 uint8_t predBlinksRemaining = 0;
 bool predBlinkOn = false;
 uint32_t predBlinkNextMs = 0;
+
+bool campaignActive = false;
+uint32_t campaignEndMs = 0;
+uint8_t beaconFlashes = 0;
+uint8_t beaconRemaining = 0;
+bool beaconOn = false;
+uint32_t beaconNextMs = 0;
+uint32_t nextBurstMs = 0;
 
 uint32_t bgCycleStart = 0;
 uint8_t bgBlinksDone = 0;
 bool bgBlinkOn = false;
 uint32_t bgBlinkNextMs = 0;
+
+uint8_t lastCommand = kCommandNone;
+uint8_t lastResult = kResultOk;
+
+char rxLine[64];
+size_t rxLen = 0;
+
+portMUX_TYPE g_commandMux = portMUX_INITIALIZER_UNLOCKED;
+char g_pendingCommand[64];
+volatile bool g_commandPending = false;
 
 struct TemperatureReading {
     float ambient_c;
@@ -95,17 +128,22 @@ uint8_t blinksForLabel(const char *label) {
 }
 
 void handleCommand(const char *line) {
-    if (strncmp(line, "PRED:", 5) != 0) return;
-    const char *label = line + 5;
-    while (*label == ' ') label++;
-    pendingBlinks = blinksForLabel(label);
+    taskENTER_CRITICAL(&g_commandMux);
+    strncpy(g_pendingCommand, line, sizeof(g_pendingCommand) - 1);
+    g_pendingCommand[sizeof(g_pendingCommand) - 1] = '\0';
+    g_commandPending = true;
+    taskEXIT_CRITICAL(&g_commandMux);
 }
 
 class ServerCallbacks : public BLEServerCallbacks {
-    void onConnect(BLEServer *) override { deviceConnected = true; }
+    void onConnect(BLEServer *) override {
+        deviceConnected = true;
+        statusDirty = true;
+    }
     void onDisconnect(BLEServer *) override {
         deviceConnected = false;
         restartAdvertising = true;
+        statusDirty = true;
     }
 };
 
@@ -242,6 +280,122 @@ void flushImu(bool partial) {
     }
 }
 
+void flushTemperature() {
+    TemperatureReading reading;
+    taskENTER_CRITICAL(&g_temperatureMux);
+    reading = g_temperature;
+    taskEXIT_CRITICAL(&g_temperatureMux);
+
+    if (reading.version == lastTemperatureVersion) {
+        return;
+    }
+    lastTemperatureVersion = reading.version;
+
+    const uint8_t sensorStatus =
+        reading.valid ? (telemetry::kTempAmbientValid | telemetry::kTempObjectValid) : 0;
+    const int16_t ambient = reading.valid ? telemetry::centiCelsius(reading.ambient_c) : 0;
+    const int16_t object = reading.valid ? telemetry::centiCelsius(reading.object_c) : 0;
+
+    const size_t length = telemetry::encodeTemperature(
+        frameBuffer, sizeof(frameBuffer), deviceId, temperatureSequence,
+        currentTimestampMs(), millis(), ambient, object, sensorStatus, 0);
+    if (length == 0) {
+        return;
+    }
+
+    sendFrame(frameBuffer, length);
+    ++temperatureSequence;
+}
+
+uint8_t currentLedState() {
+    if (campaignActive) {
+        return 2;  // beacon
+    }
+    if (!mpuReady || !mlxReady) {
+        return 3;  // error
+    }
+    if (!deviceConnected) {
+        return 1;  // heartbeat while advertising
+    }
+    return 0;  // off
+}
+
+void flushStatus() {
+    const uint32_t now = millis();
+    if (!statusDirty && (now - lastStatusMs) < 1000) {
+        return;
+    }
+    statusDirty = false;
+    lastStatusMs = now;
+
+    uint8_t beaconFlags = 0;
+    if (beaconRemaining > 0 || beaconOn) {
+        beaconFlags |= telemetry::kBeaconActive;
+    }
+    if (campaignActive) {
+        beaconFlags |= telemetry::kBeaconCampaign;
+    }
+
+    uint8_t errorCode = 0;
+    if (!mpuReady) {
+        errorCode |= 0x01;
+    }
+    if (!mlxReady) {
+        errorCode |= 0x02;
+    }
+
+    const size_t length = telemetry::encodeStatus(
+        frameBuffer, sizeof(frameBuffer), deviceId, statusSequence, currentTimestampMs(),
+        now, currentLedState(), beaconFlags, beaconFlashes, beaconRemaining, lastCommand,
+        lastResult, 0, errorCode, 0);
+    if (length == 0) {
+        return;
+    }
+
+    sendFrame(frameBuffer, length);
+    ++statusSequence;
+}
+
+void startBeacon(uint8_t flashes) {
+    campaignActive = true;
+    campaignEndMs = millis() + kBeaconWindowMs;
+    beaconFlashes = flashes;
+    beaconRemaining = 0;
+    beaconOn = false;
+    beaconNextMs = millis();
+    nextBurstMs = millis();
+    statusDirty = true;
+}
+
+void processCommand(const char *line) {
+    if (strncmp(line, "PRED:", 5) == 0) {
+        const char *label = line + 5;
+        while (*label == ' ') label++;
+        predBlinksRemaining = blinksForLabel(label);
+        predBlinkOn = false;
+        predBlinkNextMs = millis();
+        lastCommand = kCommandPred;
+        lastResult = kResultOk;
+        statusDirty = true;
+        return;
+    }
+
+    if (strncmp(line, "BEACON:", 7) == 0) {
+        char *end = nullptr;
+        const long value = strtol(line + 7, &end, 10);
+        if (end == line + 7 || value < 0 || value > kBeaconMaxFlashes) {
+            lastCommand = kCommandBeacon;
+            lastResult = kResultRejected;
+            statusDirty = true;
+            return;
+        }
+        startBeacon(value == 0 ? 3 : (uint8_t)value);
+        lastCommand = kCommandBeacon;
+        lastResult = kResultOk;
+        statusDirty = true;
+    }
+}
+
 void serviceLed() {
     const uint32_t now = millis();
 
@@ -257,6 +411,44 @@ void serviceLed() {
             }
         }
         return;
+    }
+
+    if (campaignActive) {
+        if (static_cast<int32_t>(now - campaignEndMs) >= 0) {
+            campaignActive = false;
+            beaconRemaining = 0;
+            beaconOn = false;
+            digitalWrite(kLedPin, LOW);
+            statusDirty = true;
+        } else {
+            if (beaconRemaining == 0 && !beaconOn &&
+                static_cast<int32_t>(now - nextBurstMs) >= 0) {
+                beaconRemaining = beaconFlashes;
+                beaconOn = false;
+                beaconNextMs = now;
+                statusDirty = true;
+            }
+
+            if (beaconRemaining > 0 || beaconOn) {
+                if (static_cast<int32_t>(now - beaconNextMs) >= 0) {
+                    beaconOn = !beaconOn;
+                    digitalWrite(kLedPin, beaconOn ? HIGH : LOW);
+                    if (beaconOn) {
+                        beaconNextMs = now + kBeaconOnMs;
+                    } else {
+                        if (beaconRemaining > 0) {
+                            --beaconRemaining;
+                        }
+                        beaconNextMs = now + kBeaconOffMs;
+                        if (beaconRemaining == 0) {
+                            nextBurstMs = now + kBeaconGapMs;
+                            statusDirty = true;
+                        }
+                    }
+                }
+                return;
+            }
+        }
     }
 
     if (deviceConnected) {
@@ -291,33 +483,6 @@ void serviceLed() {
             bgBlinkNextMs = now + offMs;
         }
     }
-}
-
-void flushTemperature() {
-    TemperatureReading reading;
-    taskENTER_CRITICAL(&g_temperatureMux);
-    reading = g_temperature;
-    taskEXIT_CRITICAL(&g_temperatureMux);
-
-    if (reading.version == lastTemperatureVersion) {
-        return;
-    }
-    lastTemperatureVersion = reading.version;
-
-    const uint8_t sensorStatus =
-        reading.valid ? (telemetry::kTempAmbientValid | telemetry::kTempObjectValid) : 0;
-    const int16_t ambient = reading.valid ? telemetry::centiCelsius(reading.ambient_c) : 0;
-    const int16_t object = reading.valid ? telemetry::centiCelsius(reading.object_c) : 0;
-
-    const size_t length = telemetry::encodeTemperature(
-        frameBuffer, sizeof(frameBuffer), deviceId, temperatureSequence,
-        currentTimestampMs(), millis(), ambient, object, sensorStatus, 0);
-    if (length == 0) {
-        return;
-    }
-
-    sendFrame(frameBuffer, length);
-    ++temperatureSequence;
 }
 
 void mlxTask(void *) {
@@ -374,7 +539,8 @@ void setup() {
         Serial.println("MPU6050 not ready - will retry");
     }
 
-    if (mlx.begin()) {
+    mlxReady = mlx.begin();
+    if (mlxReady) {
         Serial.println("MLX90632 ready");
     } else {
         Serial.printf("MLX90632 init failed: %s\n", mlx.lastError());
@@ -385,6 +551,7 @@ void setup() {
 
     nextSampleUs = micros();
     lastSampleMs = millis();
+    statusDirty = true;
 }
 
 void loop() {
@@ -398,14 +565,17 @@ void loop() {
     if (!mpuReady && millis() >= mpuRetryAt) {
         mpuReady = initMpu();
         mpuRetryAt = mpuReady ? 0 : millis() + 2000;
+        statusDirty = true;
         Serial.println(mpuReady ? "MPU6050 recovered" : "MPU6050 retry failed");
     }
 
-    if (pendingBlinks > 0) {
-        predBlinksRemaining = pendingBlinks;
-        pendingBlinks = 0;
-        predBlinkOn = false;
-        predBlinkNextMs = millis();
+    if (g_commandPending) {
+        char line[sizeof(g_pendingCommand)];
+        taskENTER_CRITICAL(&g_commandMux);
+        strcpy(line, g_pendingCommand);
+        g_commandPending = false;
+        taskEXIT_CRITICAL(&g_commandMux);
+        processCommand(line);
     }
 
     serviceLed();
@@ -440,6 +610,7 @@ void loop() {
     }
 
     flushTemperature();
+    flushStatus();
 
     delay(1);
 }
