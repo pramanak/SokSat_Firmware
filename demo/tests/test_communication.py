@@ -67,8 +67,31 @@ class FakeTransport:
         return
 
 
+class FakeInflux:
+    def __init__(self) -> None:
+        self.frames: list = []
+        self.closed = False
+
+    def write_frame(self, frame) -> None:
+        self.frames.append(frame)
+
+    def close(self) -> None:
+        self.closed = True
+
+    def status(self) -> dict:
+        return {
+            "enabled": True,
+            "points": len(self.frames),
+            "buffered": 0,
+            "errors": 0,
+            "last_error": None,
+        }
+
+
 class CommunicationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.influx = FakeInflux()
         self.receiver = TelemetryReceiver(
             host="127.0.0.1",
             port=0,
@@ -76,6 +99,8 @@ class CommunicationTests(unittest.IsolatedAsyncioTestCase):
             status_port=0,
             time_sync=True,
             quiet=True,
+            influx=self.influx,
+            sessions_dir=Path(self.tempdir.name),
         )
         await self.receiver.start()
         self.transport = FakeTransport()
@@ -98,6 +123,7 @@ class CommunicationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         await self.bridge.stop()
         await self.receiver.stop()
+        self.tempdir.cleanup()
 
     async def wait_until(self, predicate, timeout: float = 2.0) -> None:
         deadline = time.monotonic() + timeout
@@ -130,6 +156,27 @@ class CommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stats.last["status"]["beacon_active"])
         self.assertGreaterEqual(self.bridge.stats.forwarded, 3)
         self.assertEqual(stats.gaps, {})
+
+    async def test_receiver_stores_frames_and_sessions(self) -> None:
+        await self.push(golden.IMU_HEX)
+        await self.push(golden.TEMPERATURE_HEX)
+        await self.push(golden.STATUS_HEX)
+        await self.wait_until(lambda: self.receiver.stats.frames >= 3)
+
+        self.assertEqual(len(self.influx.frames), 3)
+        files = list(Path(self.tempdir.name).glob("*.jsonl"))
+        self.assertEqual(len(files), 1)
+        lines = files[0].read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 3)
+        first = json.loads(lines[0])
+        self.assertEqual(first["frame"]["header"]["type_name"], "imu")
+
+        status = await asyncio.to_thread(
+            fetch_json, f"http://127.0.0.1:{self.receiver.status_port}/status"
+        )
+        self.assertTrue(status["influx"]["enabled"])
+        self.assertEqual(status["influx"]["points"], 3)
+        self.assertTrue(status["session_file"].endswith(".jsonl"))
 
     async def test_bridge_status_endpoint(self) -> None:
         await self.push(golden.TEMPERATURE_HEX)
