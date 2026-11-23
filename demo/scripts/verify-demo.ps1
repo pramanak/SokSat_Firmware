@@ -3,17 +3,32 @@ $ErrorActionPreference = "Stop"
 $Demo = Split-Path -Parent $PSScriptRoot
 $compose = @("compose", "--env-file", (Join-Path $Demo ".env.demo"), "-f", (Join-Path $Demo "docker-compose.yml"))
 
+$settings = @{}
+Get-Content (Join-Path $Demo ".env.demo") | ForEach-Object {
+    if ($_ -match '^([A-Za-z0-9_]+)=(.*)$') { $settings[$matches[1]] = $matches[2] }
+}
+$influxPort = if ($settings.ContainsKey("HUMAN_DEMO_INFLUX_PORT")) { $settings["HUMAN_DEMO_INFLUX_PORT"] } else { "18086" }
+$org = if ($settings.ContainsKey("INFLUX_ORG")) { $settings["INFLUX_ORG"] } else { "human-demo" }
+$token = if ($settings.ContainsKey("INFLUX_TOKEN")) { $settings["INFLUX_TOKEN"] } else { "human-demo-token" }
+
 Write-Host "Human Demo verification"
 Write-Host "======================="
 
 Write-Host ""
 Write-Host "1) ingest status"
-Invoke-RestMethod -Uri "http://127.0.0.1:9101/status" -TimeoutSec 3 | ConvertTo-Json -Depth 6
+$status = Invoke-RestMethod -Uri "http://127.0.0.1:9101/status" -TimeoutSec 3
+Write-Host ($status | ConvertTo-Json -Depth 6)
 
 Write-Host ""
 Write-Host "2) InfluxDB point counts"
+$headers = @{
+    Authorization = "Token $token"
+    "Content-Type" = "application/vnd.flux"
+    Accept = "application/csv"
+}
 $query = 'from(bucket:"human-demo") |> range(start:-10m) |> count()'
-docker @compose exec -T influxdb influx query $query --org human-demo --token human-demo-token --host http://localhost:8086
+$csv = Invoke-RestMethod -Uri "http://127.0.0.1:$influxPort/api/v2/query?org=$org" -Method Post -Headers $headers -Body $query -TimeoutSec 10
+Write-Host $csv
 
 Write-Host ""
 Write-Host "3) session files"
