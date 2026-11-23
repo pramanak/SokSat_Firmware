@@ -7,6 +7,7 @@ thread.
 
 from __future__ import annotations
 
+import json
 import math
 import threading
 import time
@@ -20,6 +21,7 @@ from app.payload import Frame, ImuFrame, StatusFrame, TemperatureFrame
 MEASUREMENT_IMU = "human_demo_imu"
 MEASUREMENT_TEMPERATURE = "human_demo_temperature"
 MEASUREMENT_STATUS = "human_demo_status"
+MEASUREMENT_ACTIVITY = "human_demo_activity"
 
 
 def _escape_tag(value: str) -> str:
@@ -111,6 +113,28 @@ def frame_to_lines(frame: Frame) -> list[str]:
     return []
 
 
+def activity_to_lines(activity: dict, device_id: str | None = None,
+                      timestamp_ms: int | None = None) -> list[str]:
+    """Line protocol for an externally supplied activity result."""
+
+    timestamp = timestamp_ms or int(time.time() * 1000)
+    tags = {
+        "label": str(activity.get("label", "unknown")),
+        "source": str(activity.get("source", "external")),
+    }
+    if device_id:
+        tags["device_id"] = device_id
+    detail = {
+        "probs": activity.get("probs") or {},
+        "metrics": activity.get("metrics") or {},
+    }
+    fields = {
+        "confidence": float(activity.get("confidence", 0.0)),
+        "detail": json.dumps(detail, separators=(",", ":")),
+    }
+    return [_line(MEASUREMENT_ACTIVITY, tags, fields, timestamp)]
+
+
 class InfluxWriter:
     def __init__(self, url: str, token: str, org: str, bucket: str,
                  flush_interval: float = 1.0, batch_size: int = 200,
@@ -158,7 +182,15 @@ class InfluxWriter:
     def write_frame(self, frame: Frame) -> None:
         if not self.enabled:
             return
-        lines = frame_to_lines(frame)
+        self._enqueue(frame_to_lines(frame))
+
+    def write_activity(self, activity: dict, device_id: str | None = None,
+                       timestamp_ms: int | None = None) -> None:
+        if not self.enabled:
+            return
+        self._enqueue(activity_to_lines(activity, device_id, timestamp_ms))
+
+    def _enqueue(self, lines: list[str]) -> None:
         if not lines:
             return
         with self._lock:

@@ -41,6 +41,18 @@ class SessionLogger:
         self._file.write(json.dumps(record, separators=(",", ":")) + "\n")
         self._file.flush()
 
+    def write_activity(self, activity: dict, device_id: str | None = None) -> None:
+        if self._file is None:
+            return
+        record = {
+            "received_at": time.time(),
+            "type": "activity",
+            "device_id": device_id,
+            "activity": activity,
+        }
+        self._file.write(json.dumps(record, separators=(",", ":")) + "\n")
+        self._file.flush()
+
     def close(self) -> None:
         if self._file is not None:
             self._file.flush()
