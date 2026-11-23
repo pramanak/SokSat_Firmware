@@ -448,6 +448,7 @@ curl http://127.0.0.1:8000/api/status
 ./demo/scripts/reset-demo.sh
 
 # tests (no hardware)
+python -m pip install -r demo/tests/requirements-dev.txt
 python -m unittest discover -s demo/tests
 ```
 

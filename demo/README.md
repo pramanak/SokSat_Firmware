@@ -86,6 +86,7 @@ STM32 collar firmware and is not used by the demo.
 ## Tests
 
 ```bash
+python -m pip install -r demo/tests/requirements-dev.txt
 python -m unittest discover -s demo/tests
 ```
 
