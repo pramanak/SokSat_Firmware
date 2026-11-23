@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import test_payload as golden  # noqa: E402
 from app import payload  # noqa: E402
-from influx_writer import InfluxWriter, frame_to_lines  # noqa: E402
+from influx_writer import InfluxWriter, activity_to_lines, frame_to_lines  # noqa: E402
 
 
 def frame(hex_text: str):
@@ -57,6 +57,29 @@ class LineProtocolTests(unittest.TestCase):
         self.assertIn("battery_mv=4012i", line)
         self.assertIn("sequence=7i", line)
 
+    def test_activity_line(self) -> None:
+        lines = activity_to_lines(
+            {
+                "label": "walking",
+                "confidence": 0.87,
+                "probs": {"walking": 0.87},
+                "metrics": {"windows": 3},
+                "source": "ui",
+            },
+            device_id="3076f5f4187a",
+            timestamp_ms=1795341600000,
+        )
+        self.assertEqual(len(lines), 1)
+        line = lines[0]
+        self.assertTrue(
+            line.startswith(
+                "human_demo_activity,label=walking,source=ui,device_id=3076f5f4187a "
+            )
+        )
+        self.assertIn("confidence=0.87", line)
+        self.assertIn("detail=", line)
+        self.assertTrue(line.endswith(" 1795341600000"))
+
 
 class WriterTests(unittest.TestCase):
     def test_batches_and_counts(self) -> None:
@@ -74,6 +97,22 @@ class WriterTests(unittest.TestCase):
         self.assertEqual(len(sent[0].splitlines()), 19)
         self.assertEqual(writer.status()["points"], 19)
         self.assertEqual(writer.status()["errors"], 0)
+        writer.close()
+
+    def test_activity_is_queued(self) -> None:
+        sent: list[str] = []
+        writer = InfluxWriter(
+            "http://example", "token", "org", "bucket",
+            sender=sent.append, start_thread=False,
+        )
+        writer.write_activity(
+            {"label": "walking", "confidence": 0.9, "source": "ui"},
+            device_id="3076f5f4187a",
+        )
+        self.assertEqual(writer.status()["buffered"], 1)
+        self.assertEqual(writer.flush(), 1)
+        self.assertTrue(sent[0].startswith("human_demo_activity,"))
+        self.assertIn("confidence=0.9", sent[0])
         writer.close()
 
     def test_sender_error_is_counted(self) -> None:
