@@ -28,12 +28,12 @@ services:
     labels:
       com.soksat.environment: human-demo
 
-  ingest:
-    image: human-demo-ingest:0.1.0
+  api:
+    image: human-demo-api:0.1.0
     build:
       context: .
-      dockerfile: docker/ingest.Dockerfile
-    container_name: human-demo-ingest
+      dockerfile: docker/api.Dockerfile
+    container_name: human-demo-api
     restart: unless-stopped
     depends_on:
       influxdb:
@@ -43,18 +43,21 @@ services:
       INFLUX_TOKEN: ${INFLUX_TOKEN:-human-demo-token}
       INFLUX_ORG: ${INFLUX_ORG:-human-demo}
       INFLUX_BUCKET: ${INFLUX_BUCKET:-human-demo}
+      HUMAN_DEMO_TCP_HOST: 0.0.0.0
+      HUMAN_DEMO_TCP_PORT: "9000"
       HUMAN_DEMO_SESSIONS_DIR: /data/sessions
+      HUMAN_DEMO_CORS_ORIGINS: "*"
     volumes:
       - sessions:/data/sessions
     ports:
-      - "127.0.0.1:${HUMAN_DEMO_INGEST_PORT:-9000}:9000"
-      - "127.0.0.1:${HUMAN_DEMO_STATUS_PORT:-9101}:9101"
+      - "127.0.0.1:${HUMAN_DEMO_API_PORT:-8000}:8000"
+      - "127.0.0.1:${HUMAN_DEMO_TCP_PORT:-9000}:9000"
     healthcheck:
       test:
         - CMD
         - python
         - -c
-        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/status', timeout=2)
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)
       interval: 10s
       timeout: 3s
       retries: 3

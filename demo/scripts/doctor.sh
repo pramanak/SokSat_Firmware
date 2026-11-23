@@ -37,7 +37,7 @@ else
 fi
 
 if command -v python3 >/dev/null 2>&1; then
-    for port in "${HUMAN_DEMO_INGEST_PORT:-9000}" "${HUMAN_DEMO_STATUS_PORT:-9101}" "${HUMAN_DEMO_INFLUX_PORT:-18086}"; do
+    for port in "${HUMAN_DEMO_TCP_PORT:-9000}" "${HUMAN_DEMO_API_PORT:-8000}" "${HUMAN_DEMO_INFLUX_PORT:-18086}"; do
         if command -v ss >/dev/null 2>&1 && ss -ltn "sport = :$port" 2>/dev/null | grep -q LISTEN; then
             warn "port $port is already in use"
         else
@@ -67,10 +67,10 @@ if docker info >/dev/null 2>&1; then
     else
         warn "human-demo services are not running"
     fi
-    if curl -fsS --max-time 2 http://127.0.0.1:9101/status >/dev/null 2>&1; then
-        pass "ingest /status is reachable"
+    if curl -fsS --max-time 2 http://127.0.0.1:8000/api/status >/dev/null 2>&1; then
+        pass "API /api/status is reachable"
     else
-        warn "ingest /status is not reachable on 127.0.0.1:9101"
+        warn "API /api/status is not reachable on 127.0.0.1:8000"
     fi
 fi
 

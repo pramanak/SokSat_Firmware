@@ -19,20 +19,21 @@ class DeploymentTests(unittest.TestCase):
             "human-demo-influx-config",
             "human-demo-sessions",
             "human-demo-influxdb",
-            "human-demo-ingest",
+            "human-demo-api",
         ):
             self.assertIn(name, COMPOSE)
 
     def test_services_and_images(self) -> None:
         self.assertIn("image: influxdb:2.7", COMPOSE)
-        self.assertIn("image: human-demo-ingest:0.1.0", COMPOSE)
-        self.assertIn("docker/ingest.Dockerfile", COMPOSE)
+        self.assertIn("image: human-demo-api:0.1.0", COMPOSE)
+        self.assertIn("docker/api.Dockerfile", COMPOSE)
         self.assertIn("condition: service_healthy", COMPOSE)
+        self.assertNotIn("human-demo-ingest", COMPOSE)
 
     def test_ports_are_demo_only(self) -> None:
         for token in (
-            "HUMAN_DEMO_INGEST_PORT",
-            "HUMAN_DEMO_STATUS_PORT",
+            "HUMAN_DEMO_API_PORT",
+            "HUMAN_DEMO_TCP_PORT",
             "HUMAN_DEMO_INFLUX_PORT",
             "18086",
         ):
@@ -42,7 +43,7 @@ class DeploymentTests(unittest.TestCase):
     def test_healthchecks(self) -> None:
         self.assertIn("influx", COMPOSE)
         self.assertIn("ping", COMPOSE)
-        self.assertIn("urllib.request.urlopen", COMPOSE)
+        self.assertIn("/api/health", COMPOSE)
 
     def test_no_cattle_references(self) -> None:
         lowered = COMPOSE.lower()
@@ -54,6 +55,8 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn("INFLUX_BUCKET=human-demo", ENV)
         self.assertIn("INFLUX_TOKEN=human-demo-token", ENV)
         self.assertIn("INFLUX_PASSWORD=human-demo-password", ENV)
+        self.assertIn("HUMAN_DEMO_API_PORT=8000", ENV)
+        self.assertIn("HUMAN_DEMO_TCP_PORT=9000", ENV)
 
 
 if __name__ == "__main__":

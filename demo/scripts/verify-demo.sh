@@ -13,8 +13,8 @@ echo "Human Demo verification"
 echo "======================="
 
 echo
-echo "1) ingest status"
-curl -fsS --max-time 3 http://127.0.0.1:9101/status | python3 -m json.tool
+echo "1) API status"
+curl -fsS --max-time 3 http://127.0.0.1:8000/api/status | python3 -m json.tool
 
 echo
 echo "2) InfluxDB point counts"
@@ -26,7 +26,7 @@ echo "2) InfluxDB point counts"
 
 echo
 echo "3) session files"
-"${COMPOSE[@]}" exec -T ingest ls -l /data/sessions
+"${COMPOSE[@]}" exec -T api ls -l /data/sessions
 
 echo
 echo "4) isolation"

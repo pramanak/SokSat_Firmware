@@ -23,7 +23,7 @@ if ($LASTEXITCODE -eq 0) { Pass "docker compose available" } else { Fail "docker
 $python = Get-Command python -ErrorAction SilentlyContinue
 if ($python) { Pass "python found" } else { Fail "python is missing" }
 
-foreach ($port in 9000, 9101, 18086) {
+foreach ($port in 9000, 8000, 18086) {
     $inUse = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     if ($inUse) { Warn "port $port is already in use" } else { Pass "port $port is free" }
 }
@@ -35,10 +35,10 @@ docker @compose ps --status running 2>$null | Out-Null
 if ($LASTEXITCODE -eq 0) { Pass "human-demo services are running" } else { Warn "human-demo services are not running" }
 
 try {
-    Invoke-RestMethod -Uri "http://127.0.0.1:9101/status" -TimeoutSec 2 | Out-Null
-    Pass "ingest /status is reachable"
+    Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/status" -TimeoutSec 2 | Out-Null
+    Pass "API /api/status is reachable"
 } catch {
-    Warn "ingest /status is not reachable on 127.0.0.1:9101"
+    Warn "API /api/status is not reachable on 127.0.0.1:8000"
 }
 
 if ($failed) {

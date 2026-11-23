@@ -15,8 +15,8 @@ Write-Host "Human Demo verification"
 Write-Host "======================="
 
 Write-Host ""
-Write-Host "1) ingest status"
-$status = Invoke-RestMethod -Uri "http://127.0.0.1:9101/status" -TimeoutSec 3
+Write-Host "1) API status"
+$status = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/status" -TimeoutSec 3
 Write-Host ($status | ConvertTo-Json -Depth 6)
 
 Write-Host ""
@@ -32,7 +32,7 @@ Write-Host $csv
 
 Write-Host ""
 Write-Host "3) session files"
-docker @compose exec -T ingest ls -l /data/sessions
+docker @compose exec -T api ls -l /data/sessions
 
 Write-Host ""
 Write-Host "4) isolation"
