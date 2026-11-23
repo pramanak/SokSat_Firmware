@@ -312,7 +312,7 @@ class SerialTransport:
 class ReplayTransport:
     """Feeds a capture through the bridge without hardware."""
 
-    def __init__(self, path: Path, interval: float = 0.1, framing: str = "ble",
+    def __init__(self, path: Path, interval: float = 1.0, framing: str = "ble",
                  loop: bool = True) -> None:
         self.path = Path(path)
         self.interval = interval
@@ -395,26 +395,32 @@ class ReplayTransport:
         log.info("replay loaded %d frames from %s", len(rebuilt), self.path)
 
     @staticmethod
-    def _with_sequence(frame: bytes, sequence: int) -> bytes:
+    def _with_sequence_and_time(frame: bytes, sequence: int, timestamp: int) -> bytes:
         data = bytearray(frame)
         data[10:12] = (sequence % 0x10000).to_bytes(2, "big")
+        data[12:20] = (timestamp & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big")
         data[-2:] = crc16_ccitt_false(bytes(data[:-2])).to_bytes(2, "big")
         return bytes(data)
 
     async def chunks(self) -> AsyncIterator[bytes]:
         offsets: dict[int, int] = {}
+        replay_now = int(time.time() * 1000)
         while True:
             for frame in self._frames:
                 kind = frame[2]
                 sequence = int.from_bytes(frame[10:12], "big") + offsets.get(kind, 0)
-                patched = self._with_sequence(frame, sequence)
+                # Give replay frames a current, strictly increasing timeline so
+                # InfluxDB does not merge points that share a capture timestamp.
+                patched = self._with_sequence_and_time(frame, sequence, replay_now)
+                period_ms = 680 if kind == 0x01 else 1000
+                replay_now += period_ms
                 if self.framing == "ble":
                     for chunk in self._chunk(patched):
                         yield chunk
-                        await asyncio.sleep(self.interval)
                 else:
                     yield patched
-                    await asyncio.sleep(self.interval)
+                # interval is a time scale: 1.0 replays in real time.
+                await asyncio.sleep((period_ms / 1000.0) * self.interval)
             for kind, count in self._counts.items():
                 offsets[kind] = offsets.get(kind, 0) + count
             if not self.loop:
@@ -733,7 +739,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--serial-port", help="COM5 or /dev/ttyUSB0")
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--replay-file", type=Path, help="capture with raw frames")
-    parser.add_argument("--replay-interval", type=float, default=0.1)
+    parser.add_argument("--replay-interval", type=float, default=1.0,
+                        help="replay time scale: 1.0 = real time")
     parser.add_argument("--tcp-host", default="127.0.0.1")
     parser.add_argument("--tcp-port", type=int, default=9000)
     parser.add_argument("--status-host", default="127.0.0.1")

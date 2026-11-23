@@ -255,13 +255,18 @@ class CommunicationTests(unittest.IsolatedAsyncioTestCase):
 
             reassembler = BleChunkReassembler()
             sequences: list[int] = []
+            timestamps: list[int] = []
             async for chunk in transport.chunks():
                 for raw in reassembler.feed(chunk):
-                    sequences.append(decode_frame(raw).header.sequence_number)
+                    frame = decode_frame(raw)
+                    sequences.append(frame.header.sequence_number)
+                    timestamps.append(frame.header.timestamp)
                 if len(sequences) >= 3:
                     break
 
         self.assertEqual(sequences, [1234, 1235, 1236])
+        self.assertEqual(len(set(timestamps)), 3)
+        self.assertEqual(timestamps, sorted(timestamps))
 
 
 if __name__ == "__main__":

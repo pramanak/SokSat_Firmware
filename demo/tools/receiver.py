@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -408,6 +409,12 @@ async def _main_async(args: argparse.Namespace) -> int:
         sessions_dir=args.sessions_dir,
     )
     try:
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, receiver.stop_event.set)
+            except (NotImplementedError, RuntimeError):
+                pass
         await receiver.run()
     finally:
         if influx is not None:
