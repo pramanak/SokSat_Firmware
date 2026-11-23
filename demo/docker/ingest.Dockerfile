@@ -7,6 +7,8 @@ WORKDIR /app
 
 COPY server/app /app/server/app
 COPY tools/receiver.py /app/tools/receiver.py
+COPY tools/influx_writer.py /app/tools/influx_writer.py
+COPY tools/session_log.py /app/tools/session_log.py
 
 EXPOSE 9000 9101
 

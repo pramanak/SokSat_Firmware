@@ -15,4 +15,4 @@ if ($Local) {
     exit $LASTEXITCODE
 }
 
-docker compose -f (Join-Path $Demo "docker-compose.yml") up -d --build
+docker compose --env-file (Join-Path $Demo ".env.demo") -f (Join-Path $Demo "docker-compose.yml") up -d --build

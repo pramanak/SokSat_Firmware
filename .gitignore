@@ -81,6 +81,9 @@ __pycache__/
 # Demo host virtual environment
 .venv/
 
+# Demo local env overrides (keep .env.demo committed)
+demo/.env
+
 # OS junk
 .DS_Store
 Thumbs.db
