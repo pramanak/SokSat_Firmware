@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import sys
 import threading
 import time
@@ -32,6 +33,8 @@ from app.payload import (  # noqa: E402
     TemperatureFrame,
     frame_to_dict,
 )
+from influx_writer import InfluxWriter  # noqa: E402
+from session_log import SessionLogger  # noqa: E402
 
 log = logging.getLogger("receiver")
 
@@ -168,7 +171,8 @@ class TelemetryReceiver:
     def __init__(self, host: str = "0.0.0.0", port: int = 9000,
                  status_host: str = "127.0.0.1", status_port: int | None = 9101,
                  time_sync: bool = True, quiet: bool = False,
-                 full: bool = False) -> None:
+                 full: bool = False, influx: InfluxWriter | None = None,
+                 sessions_dir: Path | None = None) -> None:
         self.host = host
         self.port = port
         self.status_host = status_host
@@ -176,6 +180,9 @@ class TelemetryReceiver:
         self.time_sync = time_sync
         self.quiet = quiet
         self.full = full
+        self.influx = influx
+        self.sessions_dir = Path(sessions_dir) if sessions_dir is not None else None
+        self.session: SessionLogger | None = None
         self.stats = Stats()
         self.stop_event = asyncio.Event()
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -220,9 +227,19 @@ class TelemetryReceiver:
             self._http_server.shutdown()
             self._http_server.server_close()
             self._http_server = None
+        if self.influx is not None:
+            self.influx.close()
+            self.influx = None
 
     def status(self) -> dict:
-        return self.stats.snapshot()
+        snapshot = self.stats.snapshot()
+        snapshot["influx"] = (
+            self.influx.status() if self.influx is not None else {"enabled": False}
+        )
+        snapshot["session_file"] = (
+            self.session.status()["file"] if self.session is not None else None
+        )
+        return snapshot
 
     def queue_command(self, command: str) -> None:
         if self.loop is None:
@@ -272,6 +289,12 @@ class TelemetryReceiver:
             self.stats.peer = str(peer)
         log.info("bridge connected from %s", peer)
 
+        session = SessionLogger(self.sessions_dir, str(peer))
+        session.open()
+        self.session = session
+        if session.path is not None:
+            log.info("session log: %s", session.path)
+
         if self.time_sync:
             try:
                 await self.send_command(f"TIME:{int(time.time() * 1000)}")
@@ -286,12 +309,18 @@ class TelemetryReceiver:
                     break
                 for raw, frame in parser.feed_raw(data):
                     self.stats.note_frame(frame, len(raw))
+                    if self.influx is not None:
+                        self.influx.write_frame(frame)
+                    session.write(frame)
                     self._print_frame(frame)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
             log.warning("client error: %s", exc)
         finally:
+            session.close()
+            if self.session is session:
+                self.session = None
             with self.stats._lock:
                 self.stats.clients = 0
             if self.writer is writer:
@@ -349,10 +378,24 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--full", action="store_true", help="print whole decoded frames")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--influx-url", default=os.environ.get("INFLUX_URL", ""))
+    parser.add_argument("--influx-token", default=os.environ.get("INFLUX_TOKEN", ""))
+    parser.add_argument("--influx-org", default=os.environ.get("INFLUX_ORG", "human-demo"))
+    parser.add_argument("--influx-bucket", default=os.environ.get("INFLUX_BUCKET", "human-demo"))
+    sessions = os.environ.get("HUMAN_DEMO_SESSIONS_DIR", "")
+    parser.add_argument("--sessions-dir", type=Path, default=Path(sessions) if sessions else None)
     return parser
 
 
 async def _main_async(args: argparse.Namespace) -> int:
+    influx = None
+    if args.influx_url and args.influx_token:
+        influx = InfluxWriter(
+            args.influx_url,
+            args.influx_token,
+            args.influx_org,
+            args.influx_bucket,
+        )
     receiver = TelemetryReceiver(
         host=args.host,
         port=args.port,
@@ -361,8 +404,14 @@ async def _main_async(args: argparse.Namespace) -> int:
         time_sync=not args.no_time_sync,
         quiet=args.quiet,
         full=args.full,
+        influx=influx,
+        sessions_dir=args.sessions_dir,
     )
-    await receiver.run()
+    try:
+        await receiver.run()
+    finally:
+        if influx is not None:
+            influx.close()
     return 0
 
 
