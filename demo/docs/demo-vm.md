@@ -5,6 +5,10 @@ means the **isolated Docker stack**, not a hypervisor virtual machine: a
 separate compose project, network, volumes, credentials and host ports that
 never touch the cattle production environment.
 
+> Setting up a fresh machine? Start with [`../README.md`](../README.md) and the
+> full [deploy-from-github.md](deploy-from-github.md) runbook (GitHub access,
+> Ubuntu/Windows setup, offline images, demo-day checklist).
+
 ## Architecture
 
 ```
@@ -59,10 +63,14 @@ service on `0.0.0.0` by default.
 
 ## Install
 
+Use the full [deploy-from-github.md](deploy-from-github.md) runbook for a fresh
+machine (authentication, Docker/BlueZ setup, offline images). The short version:
+
 ```bash
 # Ubuntu
 git clone https://github.com/pramanak/Collar_Firmware_Human_Demo.git
 cd Collar_Firmware_Human_Demo
+git checkout DATA-01--Set-Up-Human-Demo-VM   # or Dev / demo-v1.0.0
 ./demo/scripts/install-demo.sh      # checks Docker, creates host venv, installs host deps
 ./demo/scripts/doctor.sh            # pre-flight checks
 ```
@@ -88,8 +96,8 @@ docker compose --env-file demo/.env.demo -f demo/docker-compose.yml ps
 # start the host bridge (creates demo/.venv on first run)
 ./demo/scripts/bridge.sh
 
-# without a collar: replay a capture through the same path
-./demo/scripts/bridge.sh --transport replay --replay-file capture.bin
+# without a collar: replay the committed capture
+./demo/scripts/bridge.sh --transport replay --replay-file demo/tests/data/replay.frames
 ```
 
 Windows equivalents:
@@ -97,7 +105,7 @@ Windows equivalents:
 ```powershell
 docker compose --env-file demo\.env.demo -f demo\docker-compose.yml up -d --build
 .\demo\scripts\bridge.ps1
-.\demo\scripts\bridge.ps1 -Transport replay -ReplayFile capture.bin
+.\demo\scripts\bridge.ps1 -Transport replay -ReplayFile demo\tests\data\replay.frames
 ```
 
 ## What is stored
