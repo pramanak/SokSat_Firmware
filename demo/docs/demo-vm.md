@@ -15,17 +15,19 @@ never touch the cattle production environment.
 collar ──BLE──▶ tools/bridge.py (host)
                     │ TCP 127.0.0.1:9000
                     ▼
-        human-demo-ingest (container)
+        human-demo-api (container)
           ├─ decodes COM-01 frames
+          ├─ latest telemetry + link state
           ├─ writes human-demo-sessions/*.jsonl
-          └─ writes InfluxDB line protocol
+          ├─ writes InfluxDB line protocol
+          └─ REST API on :8000 (activity results, commands)
                     │ http://influxdb:8086
                     ▼
         human-demo-influxdb (container, volume-backed)
 ```
 
 The bridge stays on the host because Docker cannot access the Bluetooth
-adapter. Only ingest and InfluxDB run in containers.
+adapter. Only the API and InfluxDB run in containers.
 
 ## Services, ports and volumes
 
@@ -33,13 +35,13 @@ adapter. Only ingest and InfluxDB run in containers.
 |---|---|---|
 | compose project | `human-demo` | separate from any cattle project |
 | network | `human-demo-net` | demo-only bridge network |
-| ingest container | `human-demo-ingest` | decode + store |
+| API container | `human-demo-api` | ingest + live state + REST |
 | InfluxDB container | `human-demo-influxdb` | time-series store |
 | volume | `human-demo-influx-data` | InfluxDB data |
 | volume | `human-demo-influx-config` | InfluxDB config |
 | volume | `human-demo-sessions` | JSONL session files |
-| host port | `127.0.0.1:9000` | bridge → ingest |
-| host port | `127.0.0.1:9101` | ingest `/status`, `/command` |
+| host port | `127.0.0.1:9000` | bridge → API |
+| host port | `127.0.0.1:8000` | API (`/api/health`, `/api/status`, `/docs`) |
 | host port | `127.0.0.1:18086` | InfluxDB UI/API (debug only) |
 
 Ports can be changed in `demo/.env.demo`; the compose file never exposes a
@@ -117,6 +119,7 @@ InfluxDB bucket `human-demo` (demo-only credentials):
 | `human_demo_imu` | `ax_g`, `ay_g`, `az_g`, `gx_dps`, `gy_dps`, `gz_dps`, `sample`, `tick`, `sequence`, `uptime_ms` |
 | `human_demo_temperature` | `ambient_c`, `object_c`, `ambient_valid`, `object_valid`, `overflow`, `sequence` |
 | `human_demo_status` | `led_state`, `beacon_active`, `campaign_running`, `flashes_total`, `flashes_remaining`, `battery_mv`, `error_code`, `sequence` |
+| `human_demo_activity` | externally supplied activity result (`label`/`source` tags, `confidence`, `detail`) |
 
 Every point is tagged with `device_id`. IMU rows are one point each, 40 ms
 apart, so the time-series preserves the 25 Hz sample grid.
@@ -133,7 +136,7 @@ decoded frame. They are an independent replay/rollback artifact.
 
 The script checks:
 
-1. ingest `/status` responds and lists the link
+1. API `/api/status` responds and lists the link
 2. InfluxDB answers a count query
 3. at least one session file exists after traffic
 4. the compose project/network/volumes are the `human-demo-*` ones
@@ -141,13 +144,14 @@ The script checks:
 Manual queries:
 
 ```bash
-curl http://127.0.0.1:9101/status
+curl http://127.0.0.1:8000/api/status
+curl http://127.0.0.1:8000/docs
 docker compose --env-file demo/.env.demo -f demo/docker-compose.yml \
   exec -T influxdb influx query \
   'from(bucket:"human-demo") |> range(start:-10m) |> count()' \
   --org human-demo --token human-demo-token
 docker compose --env-file demo/.env.demo -f demo/docker-compose.yml \
-  exec -T ingest ls -l /data/sessions
+  exec -T api ls -l /data/sessions
 ```
 
 ## Isolation guarantees
@@ -158,7 +162,7 @@ docker compose --env-file demo/.env.demo -f demo/docker-compose.yml \
   brokers, databases or credentials.
 - InfluxDB is published on host port **18086**, not the usual 8086, so a
   cattle Influx can keep 8086.
-- The ingest service only talks to `influxdb:8086` on `human-demo-net`.
+- The API service only talks to `influxdb:8086` on `human-demo-net`.
 - `tests/test_deployment.py` asserts the names and rejects `cattle`, `prod`,
   `mqtt` and `lora` references in the compose file.
 - `docker compose ... down` stops only this project; `down -v` removes only
@@ -186,26 +190,28 @@ git checkout <previous-commit>
 docker compose --env-file demo/.env.demo -f demo/docker-compose.yml up -d --build
 ```
 
-The ingest image is tagged `human-demo-ingest:0.1.0`; bump the tag when the
-ingest code changes so an older image remains available for rollback.
+The API image is tagged `human-demo-api:0.1.0`; bump the tag when the API code
+changes so an older image remains available for rollback.
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
 | `docker compose` cannot reach the engine | Start Docker Desktop / `sudo systemctl start docker` |
-| ingest stays unhealthy | `docker compose logs ingest`; check Influx health first |
-| bridge cannot find `/status` | ingest port 9101 published? `docker compose ps` |
+| API stays unhealthy | `docker compose logs api`; check Influx health first |
+| bridge cannot reach the API | API port 9000 published? `docker compose ps` |
+| `/api/status` unreachable | API port 8000 published? `docker compose ps` |
 | `bleak` permission error on Ubuntu | `sudo usermod -aG bluetooth $USER`, log out/in |
-| Influx query returns nothing | run replay first; check `/status` `influx.points` |
+| Influx query returns nothing | run replay/live first; check `/api/status` `storage.influx.points` |
 | port already in use | change `HUMAN_DEMO_*_PORT` in `demo/.env` |
 
 ## Acceptance checklist (DATA-01)
 
-- [ ] `docker compose ... up -d --build` starts `human-demo-influxdb` and `human-demo-ingest`, both healthy
+- [ ] `docker compose ... up -d --build` starts `human-demo-influxdb` and `human-demo-api`, both healthy
 - [ ] `human-demo-net`, `human-demo-influx-data`, `human-demo-sessions` exist
-- [ ] bridge connects to 9000 and `/status` shows frames/forwarded
+- [ ] bridge connects to 9000 and `/api/status` shows frames/counts
 - [ ] InfluxDB contains `human_demo_imu`, `human_demo_temperature`, `human_demo_status` points
+- [ ] `POST /api/activity` is visible in `/api/status` and written to Influx
 - [ ] at least one JSONL session file exists
 - [ ] no cattle project/network/volume is referenced or modified
 - [ ] `tests/test_deployment.py` passes

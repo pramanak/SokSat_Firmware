@@ -18,9 +18,9 @@ stack, verifying telemetry, offline images, updates and demo-day checks.
 |---|---|
 | Repository | `https://github.com/pramanak/Collar_Firmware_Human_Demo.git` |
 | Demo code lives in | `demo/` |
-| Stack | ESP32 collar → BLE → host bridge → ingest + InfluxDB containers |
-| Host ports | 9000 bridge, 9101 ingest status, 18086 InfluxDB |
-| Images | `human-demo-ingest:0.1.0` (built from source), `influxdb:2.7` |
+| Stack | ESP32 collar → BLE → host bridge → API + InfluxDB containers |
+| Host ports | 9000 bridge, 8000 API, 18086 InfluxDB |
+| Images | `human-demo-api:0.1.0` (built from source), `influxdb:2.7` |
 
 Only this repository is needed. Do **not** clone or point anything at a cattle
 production repository, broker or database.
@@ -33,15 +33,19 @@ those folders alone.
 
 | Situation | Checkout |
 |---|---|
-| PRs #1, #2, #3 have been merged into `Dev` | `Dev`, or the release tag `demo-v1.0.0` |
-| PRs are still open | `DATA-01--Set-Up-Human-Demo-VM` (it contains COM-01 + COM-02 + DATA-01) |
-| You only need the payload / link layers | `COM-01--...` / `COM-02--...` |
+| PRs #1, #2, #3 and #4 have been merged into `Dev` | `Dev`, or the release tag `demo-v1.0.0` |
+| PRs are still open | `DATA-03--Integrate-Human-Demo-Data-Pipeline` (contains COM-01/02, DATA-01 and DATA-03) |
+| Only the payload / link / environment layers | `COM-01--...` / `COM-02--...` / `DATA-01--...` |
 
 The branches are **stacked**, so the merge order is:
 
 ```
-COM-01 → COM-02 → DATA-01
+COM-01 → COM-02 → DATA-01 → DATA-03
 ```
+
+> DATA-03 note: the live API currently exposes `health`, `status`, `activity`
+> and `command` endpoints. The judge UI/WebSocket contract is still pending;
+> see [pipeline-notes.md](pipeline-notes.md).
 
 For demo day, use a tag rather than a moving branch (see §8).
 
@@ -96,7 +100,7 @@ Then enter the repository and check out the branch/tag:
 ```bash
 cd Collar_Firmware_Human_Demo
 git fetch --all --tags
-git checkout DATA-01--Set-Up-Human-Demo-VM     # while PRs are open
+git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline     # while PRs are open
 # or, after merge:
 # git checkout Dev
 # git checkout demo-v1.0.0
@@ -157,7 +161,7 @@ Follow §2, then:
 ```bash
 cd Collar_Firmware_Human_Demo
 git fetch --all --tags
-git checkout DATA-01--Set-Up-Human-Demo-VM     # or Dev / demo-v1.0.0
+git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline     # or Dev / demo-v1.0.0
 ```
 
 ### 3.5 Install and pre-flight
@@ -178,12 +182,12 @@ docker compose --env-file demo/.env.demo -f demo/docker-compose.yml up -d --buil
 docker compose --env-file demo/.env.demo -f demo/docker-compose.yml ps
 ```
 
-Expected: `human-demo-influxdb` healthy and `human-demo-ingest` healthy.
+Expected: `human-demo-influxdb` healthy and `human-demo-api` healthy.
 
 Logs:
 
 ```bash
-docker compose --env-file demo/.env.demo -f demo/docker-compose.yml logs -f ingest
+docker compose --env-file demo/.env.demo -f demo/docker-compose.yml logs -f api
 ```
 
 ### 3.7 Start the bridge
@@ -210,7 +214,7 @@ Check the link:
 
 ```bash
 curl http://127.0.0.1:9100/status | python3 -m json.tool
-curl http://127.0.0.1:9101/status | python3 -m json.tool
+curl http://127.0.0.1:8000/api/status | python3 -m json.tool
 ```
 
 ### 3.8 Verify data
@@ -219,7 +223,7 @@ curl http://127.0.0.1:9101/status | python3 -m json.tool
 ./demo/scripts/verify-demo.sh
 ```
 
-It checks the ingest status, Influx point counts, session files and the
+It checks the API status, Influx point counts, session files and the
 `human-demo-*` network/volumes.
 
 Influx UI: <http://127.0.0.1:18086>
@@ -253,7 +257,7 @@ gh auth login
 gh repo clone pramanak/Collar_Firmware_Human_Demo
 cd Collar_Firmware_Human_Demo
 git fetch --all --tags
-git checkout DATA-01--Set-Up-Human-Demo-VM
+git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline
 ```
 
 ### 4.3 Install and pre-flight
@@ -293,8 +297,8 @@ On a machine with the repo and network:
 ```bash
 docker pull influxdb:2.7
 docker pull python:3.12-slim
-docker build -f demo/docker/ingest.Dockerfile -t human-demo-ingest:0.1.0 demo
-docker save influxdb:2.7 python:3.12-slim human-demo-ingest:0.1.0 -o human-demo-images.tar
+docker build -f demo/docker/api.Dockerfile -t human-demo-api:0.1.0 demo
+docker save influxdb:2.7 python:3.12-slim human-demo-api:0.1.0 -o human-demo-images.tar
 ```
 
 Copy `human-demo-images.tar` to the demo machine, then:
@@ -307,7 +311,7 @@ docker compose --env-file demo/.env.demo -f demo/docker-compose.yml up -d --no-b
 Check that the image architecture matches the laptop:
 
 ```bash
-docker image inspect human-demo-ingest:0.1.0 --format '{{.Architecture}}'
+docker image inspect human-demo-api:0.1.0 --format '{{.Architecture}}'
 ```
 
 `amd64` is expected for both the Windows and Ubuntu laptops. If the laptop is
@@ -354,7 +358,7 @@ messages first; `.env.demo` is versioned with the repo.
 - [ ] Clone and run on the Ubuntu laptop
 - [ ] Clone and run on the Windows backup laptop
 - [ ] Replay verification passes on both
-- [ ] Real collar connects over BLE and frames reach `/status`
+- [ ] Real collar connects over BLE and frames reach `/api/status`
 - [ ] Serial fallback tested (`/dev/ttyUSB0` / `COMx`)
 - [ ] `human-demo-images.tar` saved to USB
 - [ ] Baseline session backup taken
@@ -380,7 +384,7 @@ messages first; `.env.demo` is versioned with the repo.
 
 ## 8. Release tag (after the PRs merge)
 
-Do this only after PRs #1, #2 and #3 are merged into `Dev`:
+Do this only after PRs #1, #2, #3 and #4 are merged into `Dev`:
 
 ```bash
 git checkout Dev
@@ -411,7 +415,7 @@ A tag removes the “which branch?” ambiguity on demo day.
 | `permission denied ... docker.sock` | `sudo usermod -aG docker $USER`, then log out/in |
 | `Cannot connect to the Docker daemon` | Start Docker Desktop / `sudo systemctl start docker` |
 | `port is already allocated` | Stop the old stack, or change `HUMAN_DEMO_*_PORT` in `demo/.env` |
-| `human-demo-ingest` unhealthy | `docker compose logs ingest`; check Influx is healthy first |
+| `human-demo-api` unhealthy | `docker compose logs api`; check Influx is healthy first |
 | `bleak` / `org.bluez.Error.NotReady` | `rfkill unblock bluetooth`, `systemctl status bluetooth`, add user to `bluetooth` |
 | `ESP32-IMU not found` | Collar powered/advertising, within range, no other client connected |
 | Influx query empty | Start the bridge or replay first; use a `-10m`/`-24h` range |
@@ -431,7 +435,7 @@ docker compose --env-file demo/.env.demo -f demo/docker-compose.yml down -v   # 
 
 # status
 curl http://127.0.0.1:9100/status
-curl http://127.0.0.1:9101/status
+curl http://127.0.0.1:8000/api/status
 
 # bridge variants
 ./demo/scripts/bridge.sh
