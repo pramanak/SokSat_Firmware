@@ -6,6 +6,9 @@ The live pipeline service that sits between the BLE bridge and the judge UI.
 > teammate and has not been fixed yet. This document only covers the
 > contract-independent endpoints shipped in Part A. There is **no WebSocket**
 > yet.
+>
+> For the full acquisition → communication → storage → monitoring view, see
+> [data-pipeline.md](data-pipeline.md).
 
 ## Flow
 

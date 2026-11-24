@@ -56,6 +56,7 @@ Access Token, or an SSH key. See the deployment runbook.
 
 | Document | Contents |
 |---|---|
+| [data-pipeline.md](docs/data-pipeline.md) | End-to-end acquisition → communication → preprocessing → storage → monitoring → security |
 | [deploy-from-github.md](docs/deploy-from-github.md) | Fresh Ubuntu/Windows machine, auth, offline images, demo-day checklist |
 | [demo-vm.md](docs/demo-vm.md) | Docker environment, ports, volumes, isolation, backup/rollback |
 | [pipeline-notes.md](docs/pipeline-notes.md) | Live API (health/status/activity/command); UI contract pending |
