@@ -143,14 +143,27 @@ void handleCommand(const char *line) {
 }
 
 class ServerCallbacks : public BLEServerCallbacks {
-    void onConnect(BLEServer *) override {
+#if defined(CONFIG_BLUEDROID_ENABLED)
+    void onConnect(BLEServer *server, esp_ble_gatts_cb_param_t *param) override {
         deviceConnected = true;
         statusDirty = true;
+        Serial.println("[BLE] connected");
+        // 15 ms minimum, 30 ms maximum, no latency, 4 s supervision timeout.
+        server->requestConnParams(param->connect.remote_bda, 12, 24, 0, 400);
     }
+#elif defined(CONFIG_NIMBLE_ENABLED)
+    void onConnect(BLEServer *server, ble_gap_conn_desc *desc) override {
+        deviceConnected = true;
+        statusDirty = true;
+        Serial.println("[BLE] connected");
+        server->requestConnParams(desc->conn_handle, 12, 24, 0, 400);
+    }
+#endif
     void onDisconnect(BLEServer *) override {
         deviceConnected = false;
         restartAdvertising = true;
         statusDirty = true;
+        Serial.println("[BLE] disconnected");
     }
 };
 
@@ -203,6 +216,9 @@ bool initMpu() {
 void setupBle() {
     BLEDevice::init(kDeviceName);
     BLEDevice::setMTU(247);
+    BLEDevice::setPower(ESP_PWR_LVL_P9);
+    BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_ADV);
+    BLEDevice::setPower(ESP_PWR_LVL_P9, ESP_BLE_PWR_TYPE_SCAN);
     bleServer = BLEDevice::createServer();
     bleServer->setCallbacks(new ServerCallbacks());
 

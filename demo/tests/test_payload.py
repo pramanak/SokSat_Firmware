@@ -22,6 +22,12 @@ STATUS_HEX = (
     "ac 00 00 69 38"
 )
 
+WEIGHT_HEX = (
+    "a5 01 04 03 30 76 f5 f4 18 7a 00 09 00 00 01 a2 "
+    "02 b2 c5 00 00 04 93 e0 09 00 00 be 6e 00 12 d6 "
+    "87 03 42 1d"
+)
+
 IMU_HEX = (
     "a5 01 01 03 30 76 f5 f4 18 7a 04 d2 00 00 01 a2 "
     "02 b2 c5 00 00 03 0d 40 cf 13 88 11 00 00 00 00 "
@@ -144,6 +150,51 @@ class StatusTests(unittest.TestCase):
             flags=header.flags,
         )
         self.assertEqual(encoded, golden(STATUS_HEX))
+
+
+class WeightTests(unittest.TestCase):
+    def test_decode_golden(self) -> None:
+        frame = payload.decode_frame(golden(WEIGHT_HEX))
+        self.assertIsInstance(frame, payload.WeightFrame)
+        self.assertEqual(len(golden(WEIGHT_HEX)), 36)
+        self.assertEqual(frame.header.type_name, "weight")
+        self.assertEqual(frame.header.sequence_number, 9)
+        self.assertEqual(frame.header.uptime_ms, 300000)
+        self.assertEqual(frame.weight_g, 48750)
+        self.assertEqual(frame.raw_counts, 1234567)
+        self.assertTrue(frame.stable)
+        self.assertTrue(frame.calibrated)
+        self.assertFalse(frame.overload)
+        self.assertTrue(frame.header.time_valid)
+        self.assertTrue(frame.header.data_valid)
+
+    def test_round_trip(self) -> None:
+        frame = payload.decode_frame(golden(WEIGHT_HEX))
+        self.assertIsInstance(frame, payload.WeightFrame)
+        header = frame.header
+        encoded = payload.encode_weight(
+            header.device_id,
+            header.sequence_number,
+            header.timestamp,
+            header.uptime_ms,
+            frame.weight_g,
+            frame.raw_counts,
+            frame.status,
+            flags=header.flags,
+        )
+        self.assertEqual(encoded, golden(WEIGHT_HEX))
+
+    def test_uncalibrated_and_not_stable(self) -> None:
+        encoded = payload.encode_weight(
+            "3076f5f4187a", 1, 0, 10, -125, 7, 0
+        )
+        frame = payload.decode_frame(encoded)
+        self.assertIsInstance(frame, payload.WeightFrame)
+        self.assertEqual(frame.weight_g, -125)
+        self.assertFalse(frame.stable)
+        self.assertFalse(frame.calibrated)
+        self.assertFalse(frame.header.data_valid)
+        self.assertFalse(frame.header.time_valid)
 
 
 class ImuTests(unittest.TestCase):

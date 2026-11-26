@@ -1,0 +1,79 @@
+name: human-demo
+
+services:
+  influxdb:
+    image: influxdb:2.7
+    container_name: human-demo-influxdb
+    restart: unless-stopped
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_USERNAME:-demo}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD:-human-demo-password}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG:-human-demo}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET:-human-demo}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:-human-demo-token}
+      DOCKER_INFLUXDB_INIT_RETENTION: 0
+    volumes:
+      - influx-data:/var/lib/influxdb2
+      - influx-config:/etc/influxdb2
+    ports:
+      - "127.0.0.1:${HUMAN_DEMO_INFLUX_PORT:-18086}:8086"
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - demo
+    labels:
+      com.soksat.environment: human-demo
+
+  api:
+    image: human-demo-api:0.1.0
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    container_name: human-demo-api
+    restart: unless-stopped
+    depends_on:
+      influxdb:
+        condition: service_healthy
+    environment:
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_TOKEN: ${INFLUX_TOKEN:-human-demo-token}
+      INFLUX_ORG: ${INFLUX_ORG:-human-demo}
+      INFLUX_BUCKET: ${INFLUX_BUCKET:-human-demo}
+      HUMAN_DEMO_TCP_HOST: 0.0.0.0
+      HUMAN_DEMO_TCP_PORT: "9000"
+      HUMAN_DEMO_SESSIONS_DIR: /data/sessions
+      HUMAN_DEMO_CORS_ORIGINS: "*"
+    volumes:
+      - sessions:/data/sessions
+    ports:
+      - "127.0.0.1:${HUMAN_DEMO_API_PORT:-8000}:8000"
+      - "127.0.0.1:${HUMAN_DEMO_TCP_PORT:-9000}:9000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - demo
+    labels:
+      com.soksat.environment: human-demo
+
+networks:
+  demo:
+    name: human-demo-net
+
+volumes:
+  influx-data:
+    name: human-demo-influx-data
+  influx-config:
+    name: human-demo-influx-config
+  sessions:
+    name: human-demo-sessions

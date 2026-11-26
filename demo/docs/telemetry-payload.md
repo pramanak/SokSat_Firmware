@@ -1,7 +1,7 @@
 # Human Demo Telemetry Payload
 
-**Version 1** · applies to the ESP32 Human Demo collar and every transport
-(BLE, USB serial, TCP bridge).
+**Version 1** · applies to the ESP32 Human Demo collar and weight station and
+every transport (BLE, USB serial, TCP bridge).
 
 All multi-byte integers are **big-endian**. A frame is a 25-byte common header,
 a type-specific body, and a 2-byte CRC.
@@ -11,6 +11,7 @@ a type-specific body, and a 2-byte CRC.
 | `0x01` | IMU | 234 B (full batch) | every 17 samples, i.e. 680 ms at 25 Hz |
 | `0x02` | Temperature | 32 B | 1 Hz |
 | `0x03` | Status / LED beacon | 37 B | on change + 1 Hz heartbeat |
+| `0x04` | Weight | 36 B | stable change + 1 Hz heartbeat |
 
 `device_id` is the 6-byte eFuse WiFi-STA MAC (`esp_read_mac(..., ESP_MAC_WIFI_STA)`),
 not the BLE random address.
@@ -89,6 +90,29 @@ MLX90632 only (no NTC, no MPU die temperature).
   is ready, at most 2 s apart.
 - An invalid reading is `0`; the matching `sensor_status` bit is clear.
 
+## `type = 0x04` — Weight (body 9 B, frame 36 B)
+
+Weight-station node; firmware lives in the `Weight_Frimware_Human_Demo`
+repository.
+
+| Body off | Size | Field | Type | Meaning |
+|---|---|---|---|---|
+| 0 | 4 | `weight_g` | i32 | calibrated weight in grams |
+| 4 | 4 | `raw_counts` | i32 | raw HX711 value |
+| 8 | 1 | `status` | u8 | see below |
+
+| Bit | Name | Meaning |
+|---|---|---|
+| 0 | `STABLE` | reading has settled |
+| 1 | `CALIBRATED` | a calibration factor is stored |
+| 2 | `OVERLOAD` | load cell / ADC saturation |
+
+- The station advertises as `ESP32-SCALE` and uses the same NUS service and
+  frame format. Its MAC identifies it; the server pairs each weight frame with
+  the nearest collar frame inside the configured window.
+- Emit when the stable flag changes, plus a 1 Hz heartbeat.
+- `DATA_VALID` is set when the reading is stable or calibrated.
+
 ## `type = 0x03` — Status / LED beacon (body 10 B, frame 37 B)
 
 | Body off | Size | Field | Type | Meaning |
@@ -127,8 +151,9 @@ The CRC covers the 25-byte header and the body; it is appended as a big-endian
   most `MTU - 4` payload bytes. The receiver concatenates chunks until it has
   the full frame, then decodes.
 - **Commands** (ASCII, newline-terminated, over the BLE RX characteristic or
-  USB serial): `PRED:<label>`, `BEACON:<n>`, `TIME:<unix_ms>`. `TIME` stores a
-  `millis()` offset; `timestamp` stays `0` until the first sync.
+  USB serial): `PRED:<label>`, `BEACON:<n>`, `TIME:<unix_ms>` for the collar;
+  `TARE`, `CAL:<grams>` for the weight station. `TIME` stores a `millis()`
+  offset; `timestamp` stays `0` until the first sync.
 
 ## Activity
 
