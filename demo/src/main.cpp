@@ -14,6 +14,7 @@ extern "C" {
 #include "mlx90632_depends.h"
 }
 
+#include "board.h"
 #include "mlx_sensor.h"
 #include "telemetry_packet.h"
 
@@ -26,7 +27,6 @@ constexpr char kTxUuid[] = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
 constexpr uint32_t kSamplePeriodUs = 40000;  // 25 Hz
 constexpr uint32_t kIdleFlushMs = 1000;
-constexpr uint8_t kLedPin = 2;
 
 constexpr uint16_t kPredBlinkOnMs = 60;
 constexpr uint16_t kPredBlinkOffMs = 60;
@@ -50,6 +50,14 @@ constexpr uint8_t kCommandTimeSync = 3;
 
 constexpr uint8_t kResultOk = 0;
 constexpr uint8_t kResultRejected = 1;
+
+void ledWrite(bool on) {
+    if (kLedActiveLow) {
+        digitalWrite(kLedPin, on ? LOW : HIGH);
+    } else {
+        digitalWrite(kLedPin, on ? HIGH : LOW);
+    }
+}
 
 MPU6050 mpu;
 MlxSensor mlx;
@@ -224,7 +232,9 @@ void setupBle() {
 
     BLEService *service = bleServer->createService(kServiceUuid);
     txChar = service->createCharacteristic(kTxUuid, BLECharacteristic::PROPERTY_NOTIFY);
+#if defined(CONFIG_BLUEDROID_ENABLED)
     txChar->addDescriptor(new BLE2902());
+#endif
 
     BLECharacteristic *rxChar = service->createCharacteristic(
         kRxUuid, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
@@ -460,7 +470,7 @@ void serviceLed() {
     if (predBlinksRemaining > 0) {
         if (static_cast<int32_t>(now - predBlinkNextMs) >= 0) {
             predBlinkOn = !predBlinkOn;
-            digitalWrite(kLedPin, predBlinkOn ? HIGH : LOW);
+            ledWrite(predBlinkOn);
             if (predBlinkOn) {
                 predBlinkNextMs = now + kPredBlinkOnMs;
             } else {
@@ -476,7 +486,7 @@ void serviceLed() {
             campaignActive = false;
             beaconRemaining = 0;
             beaconOn = false;
-            digitalWrite(kLedPin, LOW);
+            ledWrite(false);
             statusDirty = true;
         } else {
             if (beaconRemaining == 0 && !beaconOn &&
@@ -490,7 +500,7 @@ void serviceLed() {
             if (beaconRemaining > 0 || beaconOn) {
                 if (static_cast<int32_t>(now - beaconNextMs) >= 0) {
                     beaconOn = !beaconOn;
-                    digitalWrite(kLedPin, beaconOn ? HIGH : LOW);
+                    ledWrite(beaconOn);
                     if (beaconOn) {
                         beaconNextMs = now + kBeaconOnMs;
                     } else {
@@ -510,7 +520,7 @@ void serviceLed() {
     }
 
     if (deviceConnected) {
-        digitalWrite(kLedPin, LOW);
+        ledWrite(false);
         return;
     }
 
@@ -527,13 +537,13 @@ void serviceLed() {
     }
 
     if (bgBlinksDone >= burstCount) {
-        digitalWrite(kLedPin, LOW);
+        ledWrite(false);
         return;
     }
 
     if (static_cast<int32_t>(now - bgBlinkNextMs) >= 0) {
         bgBlinkOn = !bgBlinkOn;
-        digitalWrite(kLedPin, bgBlinkOn ? HIGH : LOW);
+        ledWrite(bgBlinkOn);
         if (bgBlinkOn) {
             bgBlinkNextMs = now + onMs;
         } else {
@@ -578,11 +588,11 @@ extern "C" void soksat_i2c_unlock(void) {
 void setup() {
     Serial.begin(115200);
     pinMode(kLedPin, OUTPUT);
-    digitalWrite(kLedPin, HIGH);
+    ledWrite(true);
     delay(1000);
-    digitalWrite(kLedPin, LOW);
+    ledWrite(false);
 
-    Wire.begin(21, 22);
+    Wire.begin(kI2cSdaPin, kI2cSclPin);
     Wire.setClock(100000);
     i2cMutex = xSemaphoreCreateMutex();
     mlx90632_set_bus_lock(soksat_i2c_lock, soksat_i2c_unlock);
@@ -590,6 +600,8 @@ void setup() {
     esp_read_mac(deviceId, ESP_MAC_WIFI_STA);
     Serial.printf("Soksat Human Demo collar %02X:%02X:%02X:%02X:%02X:%02X\n", deviceId[0],
                   deviceId[1], deviceId[2], deviceId[3], deviceId[4], deviceId[5]);
+    Serial.printf("DevEUI %02X%02X%02XFFFE%02X%02X%02X\n", deviceId[0], deviceId[1],
+                  deviceId[2], deviceId[3], deviceId[4], deviceId[5]);
 
     mpuReady = initMpu();
     if (!mpuReady) {
@@ -605,7 +617,7 @@ void setup() {
     }
 
     setupBle();
-    xTaskCreatePinnedToCore(mlxTask, "mlx", 6144, nullptr, 1, nullptr, 0);
+    xTaskCreate(mlxTask, "mlx", 6144, nullptr, 1, nullptr);
 
     nextSampleUs = micros();
     lastSampleMs = millis();
