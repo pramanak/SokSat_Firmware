@@ -14,7 +14,10 @@ a type-specific body, and a 2-byte CRC.
 | `0x04` | Weight | 36 B | stable change + 1 Hz heartbeat |
 
 `device_id` is the 6-byte eFuse WiFi-STA MAC (`esp_read_mac(..., ESP_MAC_WIFI_STA)`),
-not the BLE random address.
+not the BLE random address. The server derives a stable **DevEUI** from it as
+`mac[0:3] FF FE mac[3:6]` (for example `30:76:f5:f4:18:7a` →
+`3076f5fffef4187a`) and reports it next to the MAC. The DevEUI is derived, not
+carried on the wire, so the frame layout and CRC are unchanged.
 
 ## Common header (25 bytes)
 

@@ -77,6 +77,12 @@ The complete byte layout is in
 - `device_id` is the ESP32 eFuse WiFi-STA MAC, so frames are attributable
   without a payload-level device ID. The collar and the weight station have
   different MACs, which is how the server tells them apart.
+- The server derives each device's **DevEUI** from the MAC as
+  `mac[0:3] FF FE mac[3:6]` (e.g. `3076f5fffef4187a`) and reports it in the
+  frame header, `/api/status`, and the Influx `dev_eui` tag. It is derived, not
+  sent on the wire, so the payload does not change.
+- An optional `HUMAN_DEMO_DEVICES` JSON registry attaches `role` and `label`
+  to known DevEUIs (`demo/devices.example.json`).
 - `timestamp` is the Unix-ms time at send. The bridge sends `TIME:<unix_ms>`
   on every connection; the firmware stores a `millis()` offset. Before the
   first sync the timestamp is `0` and `TIME_VALID` is clear.
@@ -176,11 +182,11 @@ stored is the decoded sensor stream plus any external activity result.
 
 | Measurement | Tags | Fields |
 |---|---|---|
-| `human_demo_imu` | `device_id` | `sequence`, `uptime_ms`, `sample`, `tick`, `ax_g`, `ay_g`, `az_g`, `gx_dps`, `gy_dps`, `gz_dps` |
-| `human_demo_temperature` | `device_id` | `sequence`, `uptime_ms`, `ambient_c`, `object_c`, `ambient_valid`, `object_valid`, `overflow` |
-| `human_demo_status` | `device_id` | `sequence`, `uptime_ms`, `led_state`, `beacon_active`, `campaign_running`, `flashes_total`, `flashes_remaining`, `battery_mv`, `error_code` |
-| `human_demo_weight` | `device_id` | `sequence`, `uptime_ms`, `weight_g`, `raw_counts`, `stable`, `calibrated`, `overload` |
-| `human_demo_activity` | `device_id`, `label`, `source` | `confidence`, `detail` (JSON string) |
+| `human_demo_imu` | `device_id`, `dev_eui` | `sequence`, `uptime_ms`, `sample`, `tick`, `ax_g`, `ay_g`, `az_g`, `gx_dps`, `gy_dps`, `gz_dps` |
+| `human_demo_temperature` | `device_id`, `dev_eui` | `sequence`, `uptime_ms`, `ambient_c`, `object_c`, `ambient_valid`, `object_valid`, `overflow` |
+| `human_demo_status` | `device_id`, `dev_eui` | `sequence`, `uptime_ms`, `led_state`, `beacon_active`, `campaign_running`, `flashes_total`, `flashes_remaining`, `battery_mv`, `error_code` |
+| `human_demo_weight` | `device_id`, `dev_eui` | `sequence`, `uptime_ms`, `weight_g`, `raw_counts`, `stable`, `calibrated`, `overload` |
+| `human_demo_activity` | `device_id`, `dev_eui`, `label`, `source` | `confidence`, `detail` (JSON string) |
 
 IMU points use one point per row, 40 ms apart, so the original 25 Hz time grid
 is preserved.

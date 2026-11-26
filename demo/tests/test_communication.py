@@ -337,6 +337,7 @@ class MultiDeviceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("links", status)
         self.assertEqual(status["links"]["fake-scale"]["frames"], 1)
         self.assertEqual(status["links"]["fake-collar"]["frames"], 0)
+        self.assertEqual(status["links"]["fake-scale"]["dev_eui"], "3076f5fffef4187a")
 
     async def test_commands_are_routed_per_device(self) -> None:
         url = f"http://127.0.0.1:{self.bridge.status_port}/command"

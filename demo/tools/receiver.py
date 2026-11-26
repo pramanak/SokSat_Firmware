@@ -53,6 +53,7 @@ class Stats:
     last_frame_mono: float | None = None
     seq: dict[str, int] = field(default_factory=dict)
     gaps: dict[str, int] = field(default_factory=dict)
+    dev_eui: str | None = None
     counts: dict[str, int] = field(default_factory=dict)
     last: dict[str, dict] = field(default_factory=dict)
     _recent: deque[float] = field(default_factory=lambda: deque(maxlen=256), repr=False)
@@ -63,6 +64,7 @@ class Stats:
         kind = header.type_name
         now = time.monotonic()
         with self._lock:
+            self.dev_eui = header.dev_eui
             previous = self.seq.get(kind)
             if previous is not None:
                 gap = (header.sequence_number - previous - 1) % 0x10000
@@ -124,6 +126,7 @@ class Stats:
             return {
                 "client_connected": self.clients > 0,
                 "peer": self.peer,
+                "dev_eui": self.dev_eui,
                 "frames": self.frames,
                 "bytes": self.bytes,
                 "counts": dict(self.counts),

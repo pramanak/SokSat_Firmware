@@ -98,8 +98,9 @@ links. Commands are routed by prefix:
 | `SCALE:<cmd>` | weight station (prefix stripped) |
 | `COLLAR:<cmd>` | collar (prefix stripped) |
 
-Each link has its own state, counters and sequence gaps; `GET :9100/status`
-returns the collar at the top level and both devices under `links`.
+Each link has its own state, counters, sequence gaps and `dev_eui`; `GET
+:9100/status` returns the collar at the top level and both devices under
+`links`.
 
 ## BLE details
 
@@ -120,6 +121,7 @@ returns the collar at the top level and both devices under `links`.
 {
   "state": "connected",
   "device": "ESP32-IMU",
+  "dev_eui": "3076f5fffef4187a",
   "address": "30:76:F5:F4:18:7A",
   "mtu": 247,
   "frames": 142,

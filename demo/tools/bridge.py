@@ -71,6 +71,7 @@ class Stats:
     last_error: str | None = None
     seq: dict[str, int] = field(default_factory=dict)
     gaps: dict[str, int] = field(default_factory=dict)
+    dev_eui: str | None = None
     _recent: deque[float] = field(default_factory=lambda: deque(maxlen=256), repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -84,9 +85,12 @@ class Stats:
         with self._lock:
             self.chunks += 1
 
-    def note_frame(self, frame_type: str, sequence: int, size: int) -> None:
+    def note_frame(self, frame_type: str, sequence: int, size: int,
+                   dev_eui: str | None = None) -> None:
         now = time.monotonic()
         with self._lock:
+            if dev_eui is not None:
+                self.dev_eui = dev_eui
             previous = self.seq.get(frame_type)
             if previous is not None:
                 gap = (sequence - previous - 1) % 0x10000
@@ -121,6 +125,7 @@ class Stats:
             return {
                 "state": self.state,
                 "device": self.device,
+                "dev_eui": self.dev_eui,
                 "address": self.address,
                 "mtu": self.mtu,
                 "frames": self.frames,
@@ -692,7 +697,8 @@ class Bridge:
 
     def _forward_frame(self, link: Link, raw: bytes, frame) -> None:
         link.stats.note_frame(
-            frame.header.type_name, frame.header.sequence_number, len(raw)
+            frame.header.type_name, frame.header.sequence_number, len(raw),
+            frame.header.dev_eui,
         )
         if self.stats.tcp_connected:
             try:

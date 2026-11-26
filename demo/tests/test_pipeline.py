@@ -97,8 +97,9 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(weight["stable"])
         self.assertTrue(status["weight_pairing"]["paired"])
         self.assertEqual(status["weight_pairing"]["delta_s"], 0.0)
-        self.assertIn("3076f5f4187a", status["devices"])
-        self.assertIn("weight", status["devices"]["3076f5f4187a"]["latest"])
+        self.assertIn("3076f5fffef4187a", status["devices"])
+        self.assertIn("weight", status["devices"]["3076f5fffef4187a"]["latest"])
+        self.assertEqual(status["devices"]["3076f5fffef4187a"]["device_id"], "3076f5f4187a")
         self.assertEqual(len(self.influx.frames), 2)
 
     async def test_weight_without_collar_is_unpaired(self) -> None:
@@ -106,6 +107,31 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         status = self.pipeline.status()
         self.assertFalse(status["weight_pairing"]["paired"])
         self.assertEqual(status["weight_pairing"]["reason"], "no_collar")
+
+    async def test_registry_metadata_is_exposed(self) -> None:
+        path = Path(self.tempdir.name) / "devices.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "devices": [
+                        {
+                            "dev_eui": "3076F5FFFEF4187A",
+                            "role": "collar",
+                            "label": "Collar 01",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.pipeline.registry = LivePipeline._load_registry(path)
+        self.pipeline.feed_bytes(bytes.fromhex(golden.TEMPERATURE_HEX))
+
+        status = self.pipeline.status()
+        device = status["devices"]["3076f5fffef4187a"]
+        self.assertEqual(device["role"], "collar")
+        self.assertEqual(device["label"], "Collar 01")
+        self.assertEqual(status["link"]["dev_eui"], "3076f5fffef4187a")
 
     async def test_tcp_bridge_commands_and_session(self) -> None:
         reader, writer = await asyncio.open_connection("127.0.0.1", self.pipeline.tcp_port)

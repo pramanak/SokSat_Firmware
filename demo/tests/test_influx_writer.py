@@ -25,7 +25,7 @@ class LineProtocolTests(unittest.TestCase):
         decoded = frame(golden.IMU_HEX)
         lines = frame_to_lines(decoded)
         self.assertEqual(len(lines), 17)
-        self.assertTrue(lines[0].startswith("human_demo_imu,device_id=3076f5f4187a "))
+        self.assertTrue(lines[0].startswith("human_demo_imu,device_id=3076f5f4187a,dev_eui=3076f5fffef4187a "))
         self.assertIn("ax_g=0", lines[0])
         self.assertIn("az_g=1.175232", lines[0])
         self.assertIn("sequence=1234i", lines[0])
@@ -38,7 +38,7 @@ class LineProtocolTests(unittest.TestCase):
         lines = frame_to_lines(decoded)
         self.assertEqual(len(lines), 1)
         line = lines[0]
-        self.assertTrue(line.startswith("human_demo_temperature,device_id=3076f5f4187a "))
+        self.assertTrue(line.startswith("human_demo_temperature,device_id=3076f5f4187a,dev_eui=3076f5fffef4187a "))
         self.assertIn("ambient_c=23.45", line)
         self.assertIn("object_c=36.72", line)
         self.assertIn("ambient_valid=true", line)
@@ -50,7 +50,7 @@ class LineProtocolTests(unittest.TestCase):
         lines = frame_to_lines(decoded)
         self.assertEqual(len(lines), 1)
         line = lines[0]
-        self.assertTrue(line.startswith("human_demo_status,device_id=3076f5f4187a "))
+        self.assertTrue(line.startswith("human_demo_status,device_id=3076f5f4187a,dev_eui=3076f5fffef4187a "))
         self.assertIn("led_state=2i", line)
         self.assertIn("beacon_active=true", line)
         self.assertIn("campaign_running=false", line)
@@ -62,7 +62,7 @@ class LineProtocolTests(unittest.TestCase):
         lines = frame_to_lines(decoded)
         self.assertEqual(len(lines), 1)
         line = lines[0]
-        self.assertTrue(line.startswith("human_demo_weight,device_id=3076f5f4187a "))
+        self.assertTrue(line.startswith("human_demo_weight,device_id=3076f5f4187a,dev_eui=3076f5fffef4187a "))
         self.assertIn("weight_g=48750i", line)
         self.assertIn("raw_counts=1234567i", line)
         self.assertIn("stable=true", line)
@@ -86,7 +86,8 @@ class LineProtocolTests(unittest.TestCase):
         line = lines[0]
         self.assertTrue(
             line.startswith(
-                "human_demo_activity,label=walking,source=ui,device_id=3076f5f4187a "
+                "human_demo_activity,label=walking,source=ui,"
+                "device_id=3076f5f4187a,dev_eui=3076f5fffef4187a "
             )
         )
         self.assertIn("confidence=0.87", line)
