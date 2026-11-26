@@ -16,7 +16,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from app.payload import Frame, ImuFrame, StatusFrame, TemperatureFrame, WeightFrame
+from app.payload import Frame, ImuFrame, StatusFrame, TemperatureFrame, WeightFrame, dev_eui_from_mac
 
 MEASUREMENT_IMU = "human_demo_imu"
 MEASUREMENT_TEMPERATURE = "human_demo_temperature"
@@ -64,7 +64,7 @@ def frame_to_lines(frame: Frame) -> list[str]:
     """Convert one decoded frame into Influx line-protocol points."""
 
     header = frame.header
-    tags = {"device_id": header.device_id}
+    tags = {"device_id": header.device_id, "dev_eui": header.dev_eui}
     base = _base_timestamp(frame)
     common = {"sequence": header.sequence_number, "uptime_ms": header.uptime_ms}
 
@@ -136,6 +136,7 @@ def activity_to_lines(activity: dict, device_id: str | None = None,
     }
     if device_id:
         tags["device_id"] = device_id
+        tags["dev_eui"] = dev_eui_from_mac(device_id)
     detail = {
         "probs": activity.get("probs") or {},
         "metrics": activity.get("metrics") or {},

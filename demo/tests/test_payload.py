@@ -61,6 +61,19 @@ class CrcTests(unittest.TestCase):
         self.assertEqual(payload.crc16_ccitt_false(b"123456789"), 0x29B1)
 
 
+class DevEuiTests(unittest.TestCase):
+    def test_derived_from_mac(self) -> None:
+        self.assertEqual(
+            payload.dev_eui_from_mac("30:76:F5:F4:18:7A"), "3076f5fffef4187a"
+        )
+        self.assertEqual(payload.dev_eui_from_mac("3076f5f4187a"), "3076f5fffef4187a")
+
+    def test_header_and_dict_expose_dev_eui(self) -> None:
+        frame = payload.decode_frame(golden(TEMPERATURE_HEX))
+        self.assertEqual(frame.header.dev_eui, "3076f5fffef4187a")
+        self.assertEqual(frame.header.as_dict()["dev_eui"], "3076f5fffef4187a")
+
+
 class TemperatureTests(unittest.TestCase):
     def test_decode_golden(self) -> None:
         frame = payload.decode_frame(golden(TEMPERATURE_HEX))

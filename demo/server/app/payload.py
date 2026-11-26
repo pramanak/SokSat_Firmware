@@ -106,6 +106,13 @@ def _device_text(device_id: bytes) -> str:
     return device_id.hex()
 
 
+def dev_eui_from_mac(device_id: str | bytes) -> str:
+    """Return the 8-byte EUI-64 derived from the 6-byte MAC."""
+
+    raw = _device_bytes(device_id)
+    return (raw[:3] + b"\xFF\xFE" + raw[3:]).hex()
+
+
 @dataclass(frozen=True)
 class Header:
     type: int
@@ -118,6 +125,10 @@ class Header:
     @property
     def type_name(self) -> str:
         return TYPE_NAMES.get(self.type, f"unknown({self.type})")
+
+    @property
+    def dev_eui(self) -> str:
+        return dev_eui_from_mac(self.device_id)
 
     @property
     def time_valid(self) -> bool:
@@ -139,6 +150,7 @@ class Header:
             "time_valid": self.time_valid,
             "data_valid": self.data_valid,
             "device_id": self.device_id,
+            "dev_eui": self.dev_eui,
             "sequence_number": self.sequence_number,
             "timestamp": self.timestamp,
             "uptime_ms": self.uptime_ms,

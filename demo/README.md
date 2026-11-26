@@ -84,6 +84,31 @@ demo/
 The rest of the repository (`Soksat_v1.1/`, `docs/`, `tests/`, `tools/`) is the
 STM32 collar firmware and is not used by the demo.
 
+## Build and identity
+
+The first PlatformIO env is the ESP32-C3 Super Mini used by the demo:
+
+```bash
+pio run -t upload
+pio device monitor
+```
+
+The classic ESP32 board is still available as `-e esp32dev`. C3 pins: I2C
+**SDA GPIO4 / SCL GPIO5**, LED **GPIO8 active-low** (`demo/src/board.h`).
+
+The boot log prints the MAC and the derived DevEUI:
+
+```
+Soksat Human Demo collar 30:76:F5:F4:18:7A
+DevEUI 3076F5FFFEF4187A
+```
+
+Each device is identified by its eFuse MAC. The API derives an 8-byte DevEUI
+(`mac[0:3] FF FE mac[3:6]`) and exposes it in `/api/status`, the bridge status
+and the Influx `dev_eui` tag; the frame layout is unchanged. Copy
+`demo/devices.example.json` and set `HUMAN_DEMO_DEVICES=<path>` to attach a
+`role`/`label` to known DevEUIs.
+
 ## Tests
 
 ```bash

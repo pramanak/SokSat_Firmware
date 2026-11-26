@@ -47,6 +47,7 @@ fixed.
     "state": "connected",
     "peer": "('172.18.0.1', 51234)",
     "device_id": "3076f5f4187a",
+    "dev_eui": "3076f5fffef4187a",
     "frames": 42,
     "bytes": 7521,
     "crc_errors": 0,
@@ -58,8 +59,14 @@ fixed.
     "rate_hz": 1.5
   },
   "devices": {
-    "3076f5f4187a": {"counts": {"imu": 36, "temperature": 3, "status": 3}, "latest": {}},
-    "a0b1c2d3e4f5": {"counts": {"weight": 1}, "latest": {}}
+    "3076f5fffef4187a": {
+      "device_id": "3076f5f4187a",
+      "role": "collar",
+      "label": "Collar 01",
+      "counts": {"imu": 36, "temperature": 3, "status": 3},
+      "latest": {}
+    },
+    "a0b1c2fffed3e4f5": {"device_id": "a0b1c2d3e4f5", "role": "scale", "counts": {"weight": 1}, "latest": {}}
   },
   "telemetry": {
     "imu": {"header": {"...": "..."}, "tick": 5000, "rows": ["...17 rows..."]},
