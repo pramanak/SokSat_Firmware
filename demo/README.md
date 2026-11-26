@@ -1,7 +1,7 @@
 # Soksat Human Demo
 
-ESP32 collar + MPU6050/MLX90632 → BLE → host bridge → Docker API →
-InfluxDB + JSONL sessions.
+ESP32 collar + MPU6050/MLX90632, plus an ESP32 weight station + HX711, over
+BLE → host bridge → Docker API → InfluxDB + JSONL sessions.
 
 The demo runs on a **dedicated Docker environment** and never touches the
 cattle production stack. The host bridge is native because Docker cannot reach
@@ -17,7 +17,7 @@ git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline    # while the PRs are 
 ./demo/scripts/install-demo.sh
 ./demo/scripts/doctor.sh
 docker compose --env-file demo/.env.demo -f demo/docker-compose.yml up -d --build
-./demo/scripts/bridge.sh
+./demo/scripts/bridge.sh --scale
 ./demo/scripts/verify-demo.sh
 ```
 
@@ -31,7 +31,7 @@ git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline
 .\demo\scripts\install-demo.ps1
 .\demo\scripts\doctor.ps1
 docker compose --env-file demo\.env.demo -f demo\docker-compose.yml up -d --build
-.\demo\scripts\bridge.ps1
+.\demo\scripts\bridge.ps1 -Scale
 .\demo\scripts\verify-demo.ps1
 ```
 

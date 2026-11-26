@@ -5,7 +5,9 @@ param(
     [int]$TcpPort = 9000,
     [string]$SerialPort = "",
     [string]$ReplayFile = "",
-    [string]$StatusPort = "9100"
+    [string]$StatusPort = "9100",
+    [switch]$Scale,
+    [string]$ScaleName = "ESP32-SCALE"
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,5 +32,6 @@ $bridgeArgs = @(
 
 if ($SerialPort) { $bridgeArgs += @("--serial-port", $SerialPort) }
 if ($ReplayFile) { $bridgeArgs += @("--replay-file", $ReplayFile) }
+if ($Scale) { $bridgeArgs += @("--scale", "--scale-name", $ScaleName) }
 
 & $Python @bridgeArgs

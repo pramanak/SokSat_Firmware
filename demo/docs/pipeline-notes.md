@@ -51,17 +51,23 @@ fixed.
     "bytes": 7521,
     "crc_errors": 0,
     "malformed": 0,
-    "counts": {"imu": 36, "temperature": 3, "status": 3},
-    "seq": {"imu": 1296, "temperature": 45, "status": 10},
-    "gaps": {"imu": 0, "temperature": 0, "status": 0},
+    "counts": {"imu": 36, "temperature": 3, "status": 3, "weight": 1},
+    "seq": {"imu": 1296, "temperature": 45, "status": 10, "weight": 4},
+    "gaps": {"imu": 0, "temperature": 0, "status": 0, "weight": 0},
     "last_frame_age_ms": 210,
     "rate_hz": 1.5
+  },
+  "devices": {
+    "3076f5f4187a": {"counts": {"imu": 36, "temperature": 3, "status": 3}, "latest": {}},
+    "a0b1c2d3e4f5": {"counts": {"weight": 1}, "latest": {}}
   },
   "telemetry": {
     "imu": {"header": {"...": "..."}, "tick": 5000, "rows": ["...17 rows..."]},
     "temperature": {"ambient_c": 23.45, "object_c": 36.72, "ambient_valid": true},
-    "status": {"led_state": 2, "beacon_active": true, "battery_mv": 4012}
+    "status": {"led_state": 2, "beacon_active": true, "battery_mv": 4012},
+    "weight": {"weight_g": 48750, "raw_counts": 1234567, "stable": true}
   },
+  "weight_pairing": {"paired": true, "delta_s": 0.0, "window_s": 5.0},
   "activity": {
     "label": "walking",
     "confidence": 0.87,
@@ -104,7 +110,7 @@ The result is:
 
 ### `POST /api/command`
 
-Forward a command to the collar through the bridge.
+Forward a command to the collar or weight station through the bridge.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/command \
@@ -112,8 +118,9 @@ curl -X POST http://127.0.0.1:8000/api/command \
   -d '{"command":"BEACON:5"}'
 ```
 
-Allowed prefixes: `PRED:`, `BEACON:`, `TIME:`. Returns `409` when no bridge is
-connected.
+Allowed prefixes: `PRED:`, `BEACON:`, `TIME:`, `TARE`, `CAL:`, `SCALE:`,
+`COLLAR:`. `TARE`/`CAL:` go to the weight station; the other prefixes go to the
+collar unless wrapped in `SCALE:`. Returns `409` when no bridge is connected.
 
 ## Not included yet
 

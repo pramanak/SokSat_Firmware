@@ -32,6 +32,7 @@ from app.payload import (  # noqa: E402
     ImuFrame,
     StatusFrame,
     TemperatureFrame,
+    WeightFrame,
     frame_to_dict,
 )
 from influx_writer import InfluxWriter  # noqa: E402
@@ -96,6 +97,13 @@ class Stats:
                     "led_state": frame.led_state,
                     "beacon_active": frame.beacon_active,
                     "battery_mv": frame.battery_mv,
+                }
+            elif isinstance(frame, WeightFrame):
+                self.last["weight"] = {
+                    "seq": header.sequence_number,
+                    "weight_g": frame.weight_g,
+                    "stable": frame.stable,
+                    "calibrated": frame.calibrated,
                 }
 
     def note_error(self, kind: str, message: str) -> None:
@@ -363,6 +371,14 @@ class TelemetryReceiver:
                 "led_state": frame.led_state,
                 "beacon_active": frame.beacon_active,
                 "battery_mv": frame.battery_mv,
+            }
+        elif isinstance(frame, WeightFrame):
+            payload = {
+                "type": "weight",
+                "seq": header.sequence_number,
+                "weight_g": frame.weight_g,
+                "stable": frame.stable,
+                "calibrated": frame.calibrated,
             }
         else:
             payload = {"type": header.type_name, "seq": header.sequence_number}

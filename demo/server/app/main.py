@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from .live import LivePipeline, Settings
 
-ALLOWED_COMMANDS = ("PRED:", "BEACON:", "TIME:")
+ALLOWED_COMMANDS = ("PRED:", "BEACON:", "TIME:", "TARE", "CAL:", "SCALE:", "COLLAR:")
 
 
 class ActivityBody(BaseModel):
@@ -89,7 +89,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not command.startswith(ALLOWED_COMMANDS):
             raise HTTPException(
                 status_code=400,
-                detail="command must start with PRED:, BEACON: or TIME:",
+                detail=(
+                    "command must start with PRED:, BEACON:, TIME:, TARE, "
+                    "CAL:, SCALE: or COLLAR:"
+                ),
             )
         try:
             await pipeline().send_command(command)

@@ -1,7 +1,8 @@
 # Human Demo wireless communication
 
-**COM-02** — direct local wireless link between the ESP32 collar and the Human
-Demo VM. The demo does **not** use the LoRaWAN gateway chain.
+**COM-02** — direct local wireless link between the ESP32 collar (and the
+ESP32 weight station) and the Human Demo VM. The demo does **not** use the
+LoRaWAN gateway chain.
 
 ## Decision: BLE over a native host bridge
 
@@ -21,7 +22,9 @@ so BLE has a wide margin. The link uses the Nordic UART Service:
 | TX (collar → host) | `6e400003-b5a3-f393-e0a9-e50e24dcca9e` |
 
 The device advertises as `ESP32-IMU` and re-advertises 500 ms after a
-disconnect.
+disconnect. The weight station uses the same service and frame format and
+advertises as `ESP32-SCALE`; the bridge can hold both links at once
+(`--scale`).
 
 ## Topology
 
@@ -29,7 +32,7 @@ disconnect.
 
 ```
 collar ──BLE──▶ tools/bridge.py (Windows host, bleak / WinRT)
-                    │ TCP 127.0.0.1:9000
+scale  ──BLE──▶     │ TCP 127.0.0.1:9000
                     ▼
               receiver container (Docker Desktop)
 ```
@@ -38,7 +41,7 @@ collar ──BLE──▶ tools/bridge.py (Windows host, bleak / WinRT)
 
 ```
 collar ──BLE──▶ tools/bridge.py (Ubuntu host, bleak / BlueZ)
-                    │ TCP 127.0.0.1:9000
+scale  ──BLE──▶     │ TCP 127.0.0.1:9000
                     ▼
               receiver container (Docker Engine)
 ```
@@ -77,6 +80,26 @@ Reconnect policy:
   collar's frames carry real timestamps.
 - Frames that arrive while the receiver is down are dropped and counted, never
   buffered without bound.
+
+## Two devices
+
+| Device | BLE name | Frames |
+|---|---|---|
+| Collar | `ESP32-IMU` | `0x01` IMU, `0x02` temperature, `0x03` status |
+| Weight station | `ESP32-SCALE` | `0x04` weight |
+
+Start the bridge with `--scale` (or `-Scale` on PowerShell) to hold both BLE
+links. Commands are routed by prefix:
+
+| Command | Target |
+|---|---|
+| `PRED:`, `BEACON:`, `TIME:` | collar |
+| `TARE`, `CAL:<grams>` | weight station |
+| `SCALE:<cmd>` | weight station (prefix stripped) |
+| `COLLAR:<cmd>` | collar (prefix stripped) |
+
+Each link has its own state, counters and sequence gaps; `GET :9100/status`
+returns the collar at the top level and both devices under `links`.
 
 ## BLE details
 
@@ -155,7 +178,7 @@ python3 -m venv .venv
 
 ```powershell
 docker compose -f demo/docker-compose.yml up -d --build
-.\demo\scripts\bridge.ps1
+.\demo\scripts\bridge.ps1 -Scale
 curl http://127.0.0.1:9101/status
 ```
 
@@ -163,7 +186,7 @@ curl http://127.0.0.1:9101/status
 
 ```bash
 docker compose -f demo/docker-compose.yml up -d --build
-./demo/scripts/bridge.sh
+./demo/scripts/bridge.sh --scale
 curl http://127.0.0.1:9101/status
 ```
 

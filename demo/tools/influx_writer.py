@@ -16,11 +16,12 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from app.payload import Frame, ImuFrame, StatusFrame, TemperatureFrame
+from app.payload import Frame, ImuFrame, StatusFrame, TemperatureFrame, WeightFrame
 
 MEASUREMENT_IMU = "human_demo_imu"
 MEASUREMENT_TEMPERATURE = "human_demo_temperature"
 MEASUREMENT_STATUS = "human_demo_status"
+MEASUREMENT_WEIGHT = "human_demo_weight"
 MEASUREMENT_ACTIVITY = "human_demo_activity"
 
 
@@ -109,6 +110,17 @@ def frame_to_lines(frame: Frame) -> list[str]:
             "error_code": frame.error_code,
         }
         return [_line(MEASUREMENT_STATUS, tags, fields, base)]
+
+    if isinstance(frame, WeightFrame):
+        fields = {
+            **common,
+            "weight_g": frame.weight_g,
+            "raw_counts": frame.raw_counts,
+            "stable": frame.stable,
+            "calibrated": frame.calibrated,
+            "overload": frame.overload,
+        }
+        return [_line(MEASUREMENT_WEIGHT, tags, fields, base)]
 
     return []
 

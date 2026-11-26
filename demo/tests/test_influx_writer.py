@@ -57,6 +57,19 @@ class LineProtocolTests(unittest.TestCase):
         self.assertIn("battery_mv=4012i", line)
         self.assertIn("sequence=7i", line)
 
+    def test_weight_line(self) -> None:
+        decoded = frame(golden.WEIGHT_HEX)
+        lines = frame_to_lines(decoded)
+        self.assertEqual(len(lines), 1)
+        line = lines[0]
+        self.assertTrue(line.startswith("human_demo_weight,device_id=3076f5f4187a "))
+        self.assertIn("weight_g=48750i", line)
+        self.assertIn("raw_counts=1234567i", line)
+        self.assertIn("stable=true", line)
+        self.assertIn("calibrated=true", line)
+        self.assertIn("overload=false", line)
+        self.assertIn("sequence=9i", line)
+
     def test_activity_line(self) -> None:
         lines = activity_to_lines(
             {

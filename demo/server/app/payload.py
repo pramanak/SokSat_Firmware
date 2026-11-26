@@ -18,10 +18,12 @@ VERSION = 0x01
 TYPE_IMU = 0x01
 TYPE_TEMPERATURE = 0x02
 TYPE_STATUS = 0x03
+TYPE_WEIGHT = 0x04
 TYPE_NAMES = {
     TYPE_IMU: "imu",
     TYPE_TEMPERATURE: "temperature",
     TYPE_STATUS: "status",
+    TYPE_WEIGHT: "weight",
 }
 
 HEADER_SIZE = 25
@@ -40,6 +42,10 @@ BEACON_ACTIVE = 1 << 0
 BEACON_CAMPAIGN = 1 << 1
 BEACON_BATTERY_VALID = 1 << 2
 
+WEIGHT_STABLE = 1 << 0
+WEIGHT_CALIBRATED = 1 << 1
+WEIGHT_OVERLOAD = 1 << 2
+
 ACCEL_LSB_PER_G = 16384.0
 GYRO_LSB_PER_DPS = 131.0
 TICK_MS = 40
@@ -48,6 +54,7 @@ IMU_BODY_HEADER = 3
 IMU_ROW_SIZE = 12
 TEMPERATURE_BODY_SIZE = 5
 STATUS_BODY_SIZE = 10
+WEIGHT_BODY_SIZE = 9
 
 LED_STATES = {0: "off", 1: "heartbeat", 2: "beacon", 3: "error"}
 LAST_COMMANDS = {0: "none", 1: "led_beacon", 2: "pred", 3: "time_sync"}
@@ -281,7 +288,44 @@ class StatusFrame:
         }
 
 
-Frame = ImuFrame | TemperatureFrame | StatusFrame
+@dataclass(frozen=True)
+class WeightFrame:
+    """Weight-station reading (type 0x04).
+
+    ``weight_g`` is the calibrated weight in grams. ``raw_counts`` is the raw
+    HX711 value, kept so a recording can be recalibrated offline.
+    """
+
+    header: Header
+    weight_g: int
+    raw_counts: int
+    status: int
+
+    @property
+    def stable(self) -> bool:
+        return bool(self.status & WEIGHT_STABLE)
+
+    @property
+    def calibrated(self) -> bool:
+        return bool(self.status & WEIGHT_CALIBRATED)
+
+    @property
+    def overload(self) -> bool:
+        return bool(self.status & WEIGHT_OVERLOAD)
+
+    def as_dict(self) -> dict:
+        return {
+            "header": self.header.as_dict(),
+            "weight_g": self.weight_g,
+            "raw_counts": self.raw_counts,
+            "status": self.status,
+            "stable": self.stable,
+            "calibrated": self.calibrated,
+            "overload": self.overload,
+        }
+
+
+Frame = ImuFrame | TemperatureFrame | StatusFrame | WeightFrame
 
 
 def _pack_header(
@@ -430,6 +474,32 @@ def encode_status(
     return _finish(header, body)
 
 
+def encode_weight(
+    device_id: str | bytes,
+    sequence_number: int,
+    timestamp: int,
+    uptime_ms: int,
+    weight_g: int,
+    raw_counts: int = 0,
+    status: int = 0,
+    flags: int | None = None,
+) -> bytes:
+    body = struct.pack(
+        ">iiB",
+        max(-(2**31), min(2**31 - 1, int(weight_g))),
+        max(-(2**31), min(2**31 - 1, int(raw_counts))),
+        status & 0xFF,
+    )
+    if flags is None:
+        flags = FLAG_DATA_VALID if status & (WEIGHT_STABLE | WEIGHT_CALIBRATED) else 0
+        if timestamp:
+            flags |= FLAG_TIME_VALID
+    header = _pack_header(
+        TYPE_WEIGHT, flags, device_id, sequence_number, timestamp, uptime_ms, len(body)
+    )
+    return _finish(header, body)
+
+
 def decode_frame(data: bytes) -> Frame:
     if len(data) < HEADER_SIZE + CRC_SIZE:
         raise PayloadError(f"frame too short: {len(data)} bytes")
@@ -518,6 +588,17 @@ def decode_frame(data: bytes) -> Frame:
             last_result=last_result,
             battery_mv=battery_mv,
             error_code=error_code,
+        )
+
+    if frame_type == TYPE_WEIGHT:
+        if body_len != WEIGHT_BODY_SIZE:
+            raise PayloadError(f"weight body_len {body_len} != {WEIGHT_BODY_SIZE}")
+        weight_g, raw_counts, status = struct.unpack(">iiB", body)
+        return WeightFrame(
+            header=header,
+            weight_g=weight_g,
+            raw_counts=raw_counts,
+            status=status,
         )
 
     raise PayloadError(f"unknown frame type 0x{frame_type:02X}")

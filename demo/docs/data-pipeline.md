@@ -11,10 +11,12 @@ described here.
 
 ```mermaid
 flowchart LR
-    subgraph Collar["ESP32 collar"]
+    subgraph Collar["ESP32 collar + scale"]
         MPU["MPU6050<br/>25 Hz"] --> FW["Firmware<br/>frame encoder"]
         MLX["MLX90632<br/>1 Hz"] --> FW
+        HX["HX711 + load cell<br/>10 SPS"] --> SCALEFW["Scale firmware<br/>frame encoder"]
         FW --> BLE["BLE NUS<br/>notify / write"]
+        SCALEFW --> BLE
         FW --> LED["Status LED<br/>heartbeat / beacon"]
     end
 
@@ -29,6 +31,7 @@ flowchart LR
 | Stage | Component | Transport / format | Rate | Destination |
 |---|---|---|---|---|
 | Acquisition | ESP32 + MPU6050 + MLX90632 | I2C sensors, binary COM-01 frames | 25 Hz IMU, 1 Hz temp/status | BLE notify, USB serial |
+| Acquisition | ESP32 + HX711 + load cell | 24-bit ADC, binary COM-01 weight frames | 10 SPS, stable + 1 Hz | BLE notify, USB serial |
 | Link | Host bridge | BLE NUS or serial → TCP | continuous | `human-demo-api:9000` |
 | Processing | `human-demo-api` | Python, `payload.FrameStream` | per frame | state + storage |
 | Storage | InfluxDB + JSONL | line protocol, JSONL | per frame/activity | Docker volumes |
@@ -64,6 +67,7 @@ length and CRC-16/CCITT-FALSE.
 | `0x01` | IMU | 234 B | every 17 samples (680 ms) | `tick`, 17 × (`ax`,`ay`,`az`,`gx`,`gy`,`gz`) |
 | `0x02` | Temperature | 32 B | 1 Hz | `ambient_c`, `object_c`, `sensor_status` |
 | `0x03` | Status / LED | 37 B | on change + 1 Hz | `led_state`, beacon flags, flash counters, battery, error |
+| `0x04` | Weight | 36 B | stable change + 1 Hz | `weight_g`, `raw_counts`, stable/calibrated/overload |
 
 The complete byte layout is in
 [telemetry-payload.md](telemetry-payload.md).
@@ -71,7 +75,8 @@ The complete byte layout is in
 ### Identity and time
 
 - `device_id` is the ESP32 eFuse WiFi-STA MAC, so frames are attributable
-  without a payload-level device ID.
+  without a payload-level device ID. The collar and the weight station have
+  different MACs, which is how the server tells them apart.
 - `timestamp` is the Unix-ms time at send. The bridge sends `TIME:<unix_ms>`
   on every connection; the firmware stores a `millis()` offset. Before the
   first sync the timestamp is `0` and `TIME_VALID` is clear.
@@ -88,6 +93,8 @@ USB serial:
 | `PRED:<label>` | one-shot LED gesture for the predicted activity |
 | `BEACON:<n>` | n flashes per burst, repeated for 60 s |
 | `TIME:<unix_ms>` | set the timestamp offset |
+| `TARE` | zero the weight station |
+| `CAL:<grams>` | calibrate the weight station with a known mass |
 
 ## 3. Communication
 
@@ -148,6 +155,13 @@ deterministic:
    confidence, returns the result in `/api/status`, writes it to
    `human_demo_activity` and appends it to the session JSONL.
 
+Weight frames (type `0x04`) go through the same framing/validation path. The
+API keeps the latest frame per `device_id` and pairs the newest weight with the
+newest collar temperature/IMU frame that is within
+`HUMAN_DEMO_WEIGHT_WINDOW_S` (5 s by default). `/api/status` reports the result
+under `weight_pairing` (`paired`, `delta_s`, `window_s`); weight is always
+stored, paired or not.
+
 No sensor fusion, server-side calibration or filtering is applied; the data
 stored is the decoded sensor stream plus any external activity result.
 
@@ -165,6 +179,7 @@ stored is the decoded sensor stream plus any external activity result.
 | `human_demo_imu` | `device_id` | `sequence`, `uptime_ms`, `sample`, `tick`, `ax_g`, `ay_g`, `az_g`, `gx_dps`, `gy_dps`, `gz_dps` |
 | `human_demo_temperature` | `device_id` | `sequence`, `uptime_ms`, `ambient_c`, `object_c`, `ambient_valid`, `object_valid`, `overflow` |
 | `human_demo_status` | `device_id` | `sequence`, `uptime_ms`, `led_state`, `beacon_active`, `campaign_running`, `flashes_total`, `flashes_remaining`, `battery_mv`, `error_code` |
+| `human_demo_weight` | `device_id` | `sequence`, `uptime_ms`, `weight_g`, `raw_counts`, `stable`, `calibrated`, `overload` |
 | `human_demo_activity` | `device_id`, `label`, `source` | `confidence`, `detail` (JSON string) |
 
 IMU points use one point per row, 40 ms apart, so the original 25 Hz time grid
@@ -205,7 +220,7 @@ removes them with confirmation. Both operate only on `human-demo-*` resources.
 | Last frame age | bridge and API status | liveness |
 | Reconnects | bridge status | BLE/TCP recovery count |
 | API health | `GET :8000/api/health` | container health |
-| API status | `GET :8000/api/status` | link, latest telemetry, activity, storage |
+| API status | `GET :8000/api/status` | link, devices, latest telemetry, weight pairing, activity, storage |
 | API docs | `GET :8000/docs` | OpenAPI for downstream consumers |
 | Container logs | `docker compose logs api` / `logs influxdb` | processing and Influx errors |
 | LED | collar | heartbeat, MPU error, prediction, beacon |
@@ -225,7 +240,7 @@ Operational helpers:
 | Network exposure | Published ports bind to `127.0.0.1` only |
 | Isolation | Dedicated `human-demo` compose project, network and volumes; no cattle credentials or endpoints |
 | Input validation | Frame magic/version/length/CRC, Pydantic request models, allowed command prefixes |
-| Command surface | Only `PRED:`, `BEACON:` and `TIME:` are forwarded to the collar |
+| Command surface | Only `PRED:`, `BEACON:`, `TIME:`, `TARE`, `CAL:`, `SCALE:` and `COLLAR:` are forwarded to the collar |
 | CORS | Configurable through `HUMAN_DEMO_CORS_ORIGINS` (local demo default `*`) |
 | Device identity | eFuse MAC used as the frame/device ID |
 | Data separation | Demo Influx bucket and `human-demo-sessions` volume are separate from cattle storage |

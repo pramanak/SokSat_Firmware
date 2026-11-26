@@ -269,5 +269,92 @@ class CommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(timestamps, sorted(timestamps))
 
 
+class MultiDeviceTests(unittest.IsolatedAsyncioTestCase):
+    """Bridge with a collar and a weight station on two BLE links."""
+
+    async def asyncSetUp(self) -> None:
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.influx = FakeInflux()
+        self.receiver = TelemetryReceiver(
+            host="127.0.0.1",
+            port=0,
+            status_host="127.0.0.1",
+            status_port=0,
+            time_sync=True,
+            quiet=True,
+            influx=self.influx,
+            sessions_dir=Path(self.tempdir.name),
+        )
+        await self.receiver.start()
+        self.collar = FakeTransport()
+        self.scale = FakeTransport()
+        self.scale.device_name = "fake-scale"
+        self.bridge = Bridge(
+            self.collar,
+            tcp_host="127.0.0.1",
+            tcp_port=self.receiver.port,
+            status_host="127.0.0.1",
+            status_port=0,
+            stale_seconds=0.2,
+            reconnect_base=0.01,
+            reconnect_max=0.05,
+            scale_transport=self.scale,
+            scale_label="fake-scale",
+        )
+        await self.bridge.start()
+        await self.wait_until(
+            lambda: self.bridge.stats.tcp_connected and self.receiver.stats.clients == 1,
+            2.0,
+        )
+
+    async def asyncTearDown(self) -> None:
+        await self.bridge.stop()
+        await self.receiver.stop()
+        self.tempdir.cleanup()
+
+    async def wait_until(self, predicate, timeout: float = 2.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if predicate():
+                return
+            await asyncio.sleep(0.01)
+        self.fail("condition not met in time")
+
+    async def push(self, transport: FakeTransport, hex_text: str) -> None:
+        for chunk in ble_chunks(bytes.fromhex(hex_text)):
+            await transport.queue.put(chunk)
+
+    async def test_weight_uses_scale_link_and_reaches_receiver(self) -> None:
+        await self.push(self.scale, golden.WEIGHT_HEX)
+        await self.wait_until(lambda: self.bridge.scale_link.stats.frames == 1)
+        self.assertEqual(self.bridge.stats.frames, 0)
+        await self.wait_until(
+            lambda: self.receiver.stats.counts.get("weight") == 1
+        )
+        self.assertEqual(self.receiver.stats.last["weight"]["weight_g"], 48750)
+
+        status = self.bridge.status()
+        self.assertIn("links", status)
+        self.assertEqual(status["links"]["fake-scale"]["frames"], 1)
+        self.assertEqual(status["links"]["fake-collar"]["frames"], 0)
+
+    async def test_commands_are_routed_per_device(self) -> None:
+        url = f"http://127.0.0.1:{self.bridge.status_port}/command"
+        await asyncio.to_thread(fetch_json, url, "POST", "TARE")
+        await asyncio.to_thread(fetch_json, url, "POST", "BEACON:5")
+        await asyncio.to_thread(fetch_json, url, "POST", "SCALE:CAL:1000")
+
+        await self.wait_until(
+            lambda: any(item.strip() == "TARE" for item in self.scale.sent)
+        )
+        await self.wait_until(
+            lambda: any(item.strip() == "BEACON:5" for item in self.collar.sent)
+        )
+        await self.wait_until(
+            lambda: any(item.strip() == "CAL:1000" for item in self.scale.sent)
+        )
+        self.assertFalse(any("BEACON" in item for item in self.scale.sent))
+
+
 if __name__ == "__main__":
     unittest.main()

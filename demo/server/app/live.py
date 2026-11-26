@@ -49,6 +49,7 @@ class Settings:
     influx_org: str = "human-demo"
     influx_bucket: str = "human-demo"
     cors_origins: str = "*"
+    weight_window_s: float = 5.0
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -62,6 +63,7 @@ class Settings:
             influx_org=os.environ.get("INFLUX_ORG", "human-demo").strip(),
             influx_bucket=os.environ.get("INFLUX_BUCKET", "human-demo").strip(),
             cors_origins=os.environ.get("HUMAN_DEMO_CORS_ORIGINS", "*").strip(),
+            weight_window_s=float(os.environ.get("HUMAN_DEMO_WEIGHT_WINDOW_S", "5")),
         )
 
 
@@ -97,7 +99,9 @@ class LivePipeline:
             "imu": None,
             "temperature": None,
             "status": None,
+            "weight": None,
         }
+        self.devices: dict[str, dict[str, Any]] = {}
         self.activity: dict[str, Any] = {
             "label": "unknown",
             "confidence": 0.0,
@@ -209,7 +213,13 @@ class LivePipeline:
                 self.gaps[kind] = self.gaps.get(kind, 0) + gap
             self.seq[kind] = header.sequence_number
             self.counts[kind] = self.counts.get(kind, 0) + 1
-            self.latest[kind] = frame.as_dict()
+            latest = frame.as_dict()
+            self.latest[kind] = latest
+            device = self.devices.setdefault(
+                header.device_id, {"counts": {}, "latest": {}}
+            )
+            device["counts"][kind] = device["counts"].get(kind, 0) + 1
+            device["latest"][kind] = latest
             self.last_frame_mono = now
             self._recent.append(now)
             while self._recent and now - self._recent[0] > 2.0:
@@ -258,6 +268,29 @@ class LivePipeline:
         await writer.drain()
 
     # -- status --------------------------------------------------------
+    def _weight_pairing(self) -> dict:
+        """Pair the latest weight with the latest collar frame by timestamp."""
+
+        window = float(self.settings.weight_window_s)
+        weight = self.latest.get("weight")
+        collar = self.latest.get("temperature") or self.latest.get("imu")
+        if weight is None:
+            return {"paired": False, "reason": "no_weight", "window_s": window}
+        if collar is None:
+            return {"paired": False, "reason": "no_collar", "window_s": window}
+        weight_ts = weight["header"]["timestamp"]
+        collar_ts = collar["header"]["timestamp"]
+        if not weight_ts or not collar_ts:
+            return {"paired": False, "reason": "time_not_synced", "window_s": window}
+        delta_s = (weight_ts - collar_ts) / 1000.0
+        return {
+            "paired": abs(delta_s) <= window,
+            "delta_s": round(delta_s, 3),
+            "window_s": window,
+            "weight_ts": weight_ts,
+            "collar_ts": collar_ts,
+        }
+
     def status(self) -> dict:
         with self._lock:
             age = (
@@ -280,6 +313,16 @@ class LivePipeline:
                 "rate_hz": round(len(self._recent) / 2.0, 2),
             }
             telemetry = dict(self.latest)
+            pairing = self._weight_pairing()
+            devices = {
+                device_id: {
+                    "counts": dict(info["counts"]),
+                    "latest": {
+                        kind: latest for kind, latest in info["latest"].items()
+                    },
+                }
+                for device_id, info in self.devices.items()
+            }
             activity = dict(self.activity)
             session_file = self.session.path if self.session is not None else None
 
@@ -287,7 +330,9 @@ class LivePipeline:
             "service": "human-demo-api",
             "contract": "draft; UI schema pending",
             "link": link,
+            "devices": devices,
             "telemetry": telemetry,
+            "weight_pairing": pairing,
             "activity": activity,
             "storage": {
                 "influx": self.influx.status() if self.influx is not None else {"enabled": False},

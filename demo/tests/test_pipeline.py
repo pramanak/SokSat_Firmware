@@ -85,6 +85,28 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.influx.frames), 3)
         self.assertEqual(status["contract"], "draft; UI schema pending")
 
+    async def test_weight_frame_is_stored_and_paired(self) -> None:
+        self.pipeline.feed_bytes(bytes.fromhex(golden.TEMPERATURE_HEX))
+        self.pipeline.feed_bytes(bytes.fromhex(golden.WEIGHT_HEX))
+
+        status = self.pipeline.status()
+        self.assertEqual(status["link"]["counts"]["weight"], 1)
+        weight = status["telemetry"]["weight"]
+        self.assertEqual(weight["weight_g"], 48750)
+        self.assertEqual(weight["raw_counts"], 1234567)
+        self.assertTrue(weight["stable"])
+        self.assertTrue(status["weight_pairing"]["paired"])
+        self.assertEqual(status["weight_pairing"]["delta_s"], 0.0)
+        self.assertIn("3076f5f4187a", status["devices"])
+        self.assertIn("weight", status["devices"]["3076f5f4187a"]["latest"])
+        self.assertEqual(len(self.influx.frames), 2)
+
+    async def test_weight_without_collar_is_unpaired(self) -> None:
+        self.pipeline.feed_bytes(bytes.fromhex(golden.WEIGHT_HEX))
+        status = self.pipeline.status()
+        self.assertFalse(status["weight_pairing"]["paired"])
+        self.assertEqual(status["weight_pairing"]["reason"], "no_collar")
+
     async def test_tcp_bridge_commands_and_session(self) -> None:
         reader, writer = await asyncio.open_connection("127.0.0.1", self.pipeline.tcp_port)
         writer.write(bytes.fromhex(golden.IMU_HEX))

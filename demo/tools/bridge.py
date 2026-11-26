@@ -45,6 +45,7 @@ SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
 TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 DEFAULT_NAME = "ESP32-IMU"
+DEFAULT_SCALE_NAME = "ESP32-SCALE"
 
 log = logging.getLogger("bridge")
 
@@ -472,12 +473,25 @@ class _StatusHandler(BaseHTTPRequestHandler):
         return
 
 
+@dataclass
+class Link:
+    """One BLE/serial device feeding the bridge (collar or weight station)."""
+
+    label: str
+    transport: Transport
+    stats: Stats = field(default_factory=Stats)
+    reassembler: BleChunkReassembler = field(default_factory=BleChunkReassembler)
+    stream: FrameStream = field(default_factory=FrameStream)
+    first_ble: bool = True
+
+
 class Bridge:
     def __init__(self, transport: Transport, tcp_host: str = "127.0.0.1",
                  tcp_port: int = 9000, status_host: str = "127.0.0.1",
                  status_port: int | None = 9100, stale_seconds: float = 5.0,
-                 reconnect_base: float = 1.0, reconnect_max: float = 10.0) -> None:
-        self.transport = transport
+                 reconnect_base: float = 1.0, reconnect_max: float = 10.0,
+                 scale_transport: Transport | None = None,
+                 scale_label: str = DEFAULT_SCALE_NAME) -> None:
         self.tcp_host = tcp_host
         self.tcp_port = tcp_port
         self.status_host = status_host
@@ -485,17 +499,32 @@ class Bridge:
         self.stale_seconds = stale_seconds
         self.reconnect_base = reconnect_base
         self.reconnect_max = reconnect_max
+
+        primary_label = (
+            getattr(transport, "device_name", None)
+            or getattr(transport, "name", None)
+            or DEFAULT_NAME
+        )
         self.stats = Stats()
-        self.reassembler = BleChunkReassembler()
-        self.stream = FrameStream()
+        self.link = Link(primary_label, transport, self.stats)
+        self.links: list[Link] = [self.link]
+        self.scale_link: Link | None = None
+        if scale_transport is not None:
+            self.scale_link = Link(scale_label, scale_transport)
+            self.links.append(self.scale_link)
+
+        # Backwards-compatible aliases for the single-link code paths.
+        self.transport = transport
+        self.reassembler = self.link.reassembler
+        self.stream = self.link.stream
+
         self.frame_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=256)
-        self.command_queue: asyncio.Queue[str] = asyncio.Queue()
+        self.command_queue: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
         self.stop_event = asyncio.Event()
         self.loop: asyncio.AbstractEventLoop | None = None
         self._tasks: list[asyncio.Task] = []
         self._writer: asyncio.StreamWriter | None = None
         self._http_server: ThreadingHTTPServer | None = None
-        self._first_ble = True
         self._first_tcp = True
 
     # -- lifecycle -----------------------------------------------------
@@ -504,11 +533,16 @@ class Bridge:
         if self.status_port is not None:
             self._start_status_server()
         self._tasks = [
-            asyncio.create_task(self._transport_loop(), name="bridge-transport"),
+            asyncio.create_task(
+                self._transport_loop(index, link), name=f"bridge-transport-{index}"
+            )
+            for index, link in enumerate(self.links)
+        ]
+        self._tasks.extend([
             asyncio.create_task(self._tcp_loop(), name="bridge-tcp"),
             asyncio.create_task(self._command_loop(), name="bridge-command"),
             asyncio.create_task(self._stale_loop(), name="bridge-stale"),
-        ]
+        ])
 
     async def wait(self) -> None:
         await self.stop_event.wait()
@@ -523,10 +557,11 @@ class Bridge:
             except (asyncio.CancelledError, Exception):
                 pass
         self._tasks.clear()
-        try:
-            await self.transport.close()
-        except Exception:
-            pass
+        for link in self.links:
+            try:
+                await link.transport.close()
+            except Exception:
+                pass
         if self._writer is not None:
             self._writer.close()
             try:
@@ -548,14 +583,49 @@ class Bridge:
 
     # -- status --------------------------------------------------------
     def status(self) -> dict:
-        return self.stats.snapshot()
+        snapshot = self.stats.snapshot()
+        if len(self.links) > 1:
+            labels: dict[str, dict] = {}
+            for index, link in enumerate(self.links):
+                label = link.label
+                if label in labels:
+                    label = f"{label}#{index}"
+                link_status = link.stats.snapshot()
+                link_status["tcp_connected"] = self.stats.tcp_connected
+                labels[label] = link_status
+            snapshot["links"] = labels
+        return snapshot
+
+    def _resolve_target(self, command: str) -> tuple[int, str] | None:
+        text = command.strip()
+        lower = text.lower()
+        if lower.startswith("scale:"):
+            return (1, text[6:].strip()) if self.scale_link else None
+        if lower.startswith("collar:"):
+            return 0, text[7:].strip()
+        if lower.startswith("tare") or lower.startswith("cal:"):
+            return (1, text) if self.scale_link else None
+        return 0, text
 
     def queue_command(self, command: str) -> None:
         if self.loop is None:
             return
         command = command.strip()
-        if command:
-            self.loop.call_soon_threadsafe(self.command_queue.put_nowait, command)
+        if not command:
+            return
+        target = self._resolve_target(command)
+        if target is None:
+            log.warning("no link for command %r (scale not connected)", command)
+            return
+        index, routed = target
+        if not routed:
+            return
+        self.loop.call_soon_threadsafe(
+            self.command_queue.put_nowait, (index, routed)
+        )
+
+    def _enqueue_link(self, index: int, command: str) -> None:
+        self.command_queue.put_nowait((index, command))
 
     def _start_status_server(self) -> None:
         handler = type("BoundStatusHandler", (_StatusHandler,), {"bridge": self})
@@ -569,68 +639,72 @@ class Bridge:
         log.info("bridge status on http://%s:%d/status", self.status_host, self.status_port)
 
     # -- BLE/serial side -----------------------------------------------
-    async def _transport_loop(self) -> None:
+    async def _transport_loop(self, index: int, link: Link) -> None:
         backoff = self.reconnect_base
         while not self.stop_event.is_set():
-            self.stats.set_state("scanning")
+            link.stats.set_state("scanning")
             try:
-                await self.transport.connect()
-                if self._first_ble:
-                    self._first_ble = False
+                await link.transport.connect()
+                if link.first_ble:
+                    link.first_ble = False
                 else:
-                    with self.stats._lock:
-                        self.stats.ble_reconnects += 1
-                self.stats.set_state(
+                    with link.stats._lock:
+                        link.stats.ble_reconnects += 1
+                link.stats.set_state(
                     "connected",
-                    device=getattr(self.transport, "device_name", None),
-                    address=getattr(self.transport, "device_address", None),
-                    mtu=getattr(self.transport, "mtu", None),
+                    device=getattr(link.transport, "device_name", None),
+                    address=getattr(link.transport, "device_address", None),
+                    mtu=getattr(link.transport, "mtu", None),
                     last_error=None,
                 )
                 backoff = self.reconnect_base
-                self.queue_command(f"TIME:{int(time.time() * 1000)}")
-                async for chunk in self.transport.chunks():
-                    self._handle_chunk(chunk)
+                self._enqueue_link(index, f"TIME:{int(time.time() * 1000)}")
+                async for chunk in link.transport.chunks():
+                    self._handle_chunk(link, chunk)
                 raise ConnectionError("transport ended")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - link errors are expected
-                self.stats.set_state("disconnected", last_error=str(exc))
-                log.warning("link down: %s (retry in %.1fs)", exc, backoff)
+                link.stats.set_state("disconnected", last_error=str(exc))
+                log.warning("%s link down: %s (retry in %.1fs)", link.label, exc, backoff)
                 try:
-                    await self.transport.close()
+                    await link.transport.close()
                 except Exception:
                     pass
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2.0, self.reconnect_max)
 
-    def _handle_chunk(self, chunk: bytes) -> None:
-        self.stats.note_chunk()
-        if getattr(self.transport, "framing", "ble") == "ble":
-            for raw in self.reassembler.feed(chunk):
+    def _handle_chunk(self, link: Link, chunk: bytes) -> None:
+        link.stats.note_chunk()
+        if getattr(link.transport, "framing", "ble") == "ble":
+            for raw in link.reassembler.feed(chunk):
                 try:
                     frame = decode_frame(raw)
                 except PayloadError as exc:
-                    self.stats.note_error(
+                    link.stats.note_error(
                         "crc" if "crc" in str(exc).lower() else "malformed", str(exc)
                     )
                     continue
-                self._forward_frame(raw, frame)
+                self._forward_frame(link, raw, frame)
         else:
-            for raw, frame in self.stream.feed_raw(chunk):
-                self._forward_frame(raw, frame)
+            for raw, frame in link.stream.feed_raw(chunk):
+                self._forward_frame(link, raw, frame)
 
-    def _forward_frame(self, raw: bytes, frame) -> None:
-        self.stats.note_frame(frame.header.type_name, frame.header.sequence_number, len(raw))
+    def _forward_frame(self, link: Link, raw: bytes, frame) -> None:
+        link.stats.note_frame(
+            frame.header.type_name, frame.header.sequence_number, len(raw)
+        )
         if self.stats.tcp_connected:
             try:
                 self.frame_queue.put_nowait(raw)
+                with link.stats._lock:
+                    link.stats.forwarded += 1
             except asyncio.QueueFull:
-                with self.stats._lock:
-                    self.stats.dropped += 1
+                with link.stats._lock:
+                    link.stats.dropped += 1
         else:
-            with self.stats._lock:
-                self.stats.dropped += 1
+            with link.stats._lock:
+                link.stats.dropped += 1
 
     # -- TCP side ------------------------------------------------------
     async def _tcp_loop(self) -> None:
@@ -647,15 +721,14 @@ class Bridge:
                         self.stats.tcp_reconnects += 1
                 backoff = self.reconnect_base
                 log.info("receiver connected at %s:%d", self.tcp_host, self.tcp_port)
-                self.queue_command(f"TIME:{int(time.time() * 1000)}")
+                for index in range(len(self.links)):
+                    self._enqueue_link(index, f"TIME:{int(time.time() * 1000)}")
                 reader_task = asyncio.create_task(self._read_commands(reader))
                 try:
                     while not self.stop_event.is_set():
                         raw = await self.frame_queue.get()
                         writer.write(raw)
                         await writer.drain()
-                        with self.stats._lock:
-                            self.stats.forwarded += 1
                 finally:
                     reader_task.cancel()
                     try:
@@ -688,35 +761,49 @@ class Bridge:
             if not line:
                 raise ConnectionError("receiver closed the command channel")
             command = line.decode("utf-8", errors="replace").strip()
-            if command:
-                log.info("command from receiver: %s", command)
-                await self.command_queue.put(command)
+            if not command:
+                continue
+            log.info("command from receiver: %s", command)
+            target = self._resolve_target(command)
+            if target is None:
+                log.warning("no link for command %r (scale not connected)", command)
+                continue
+            index, routed = target
+            if routed:
+                await self.command_queue.put((index, routed))
 
     async def _command_loop(self) -> None:
         while True:
-            command = await self.command_queue.get()
+            index, command = await self.command_queue.get()
+            if not 0 <= index < len(self.links):
+                log.warning("command %r has no link", command)
+                continue
+            link = self.links[index]
             try:
-                await self.transport.send((command + "\n").encode())
-                with self.stats._lock:
-                    self.stats.commands += 1
+                await link.transport.send((command + "\n").encode())
+                with link.stats._lock:
+                    link.stats.commands += 1
             except Exception as exc:  # noqa: BLE001
-                log.warning("command %r failed: %s", command, exc)
+                log.warning("command %r failed on %s: %s", command, link.label, exc)
 
     async def _stale_loop(self) -> None:
         while True:
             await asyncio.sleep(0.5)
-            with self.stats._lock:
-                last = self.stats.last_frame_mono
-                state = self.stats.state
-            if last is None or state not in ("connected", "stale"):
-                continue
-            age = time.monotonic() - last
-            if state == "connected" and age > self.stale_seconds:
-                self.stats.set_state("stale")
-                log.warning("no frame for %.1fs - marking stale", age)
-            elif state == "stale" and age <= self.stale_seconds:
-                self.stats.set_state("connected")
-                log.info("frames resumed")
+            for link in self.links:
+                with link.stats._lock:
+                    last = link.stats.last_frame_mono
+                    state = link.stats.state
+                if last is None or state not in ("connected", "stale"):
+                    continue
+                age = time.monotonic() - last
+                if state == "connected" and age > self.stale_seconds:
+                    link.stats.set_state("stale")
+                    log.warning(
+                        "%s: no frame for %.1fs - marking stale", link.label, age
+                    )
+                elif state == "stale" and age <= self.stale_seconds:
+                    link.stats.set_state("connected")
+                    log.info("%s: frames resumed", link.label)
 
 
 def _build_transport(args: argparse.Namespace) -> Transport:
@@ -731,11 +818,24 @@ def _build_transport(args: argparse.Namespace) -> Transport:
     return ReplayTransport(args.replay_file, args.replay_interval)
 
 
+def _build_scale_transport(args: argparse.Namespace) -> Transport | None:
+    if not args.scale:
+        return None
+    if args.transport != "ble":
+        raise SystemExit("--scale is only supported with --transport ble")
+    return BleTransport(args.scale_name, args.scale_address, args.scan_timeout)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Human Demo BLE/serial to TCP bridge")
     parser.add_argument("--transport", choices=("ble", "serial", "replay"), default="ble")
     parser.add_argument("--name", default=DEFAULT_NAME, help="advertised device name")
     parser.add_argument("--address", help="BLE address override")
+    parser.add_argument("--scale", action="store_true",
+                        help="also connect the weight station over BLE")
+    parser.add_argument("--scale-name", default=DEFAULT_SCALE_NAME,
+                        help="advertised weight-station name")
+    parser.add_argument("--scale-address", help="weight-station BLE address override")
     parser.add_argument("--serial-port", help="COM5 or /dev/ttyUSB0")
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--replay-file", type=Path, help="capture with raw frames")
@@ -754,6 +854,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 async def _main_async(args: argparse.Namespace) -> int:
     transport = _build_transport(args)
+    scale_transport = _build_scale_transport(args)
     bridge = Bridge(
         transport,
         tcp_host=args.tcp_host,
@@ -762,6 +863,8 @@ async def _main_async(args: argparse.Namespace) -> int:
         status_port=args.status_port,
         stale_seconds=args.stale_seconds,
         reconnect_base=args.reconnect_base,
+        scale_transport=scale_transport,
+        scale_label=args.scale_name,
     )
     await bridge.run()
     return 0
