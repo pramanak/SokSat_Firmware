@@ -1,0 +1,14 @@
+{
+  "devices": [
+    {
+      "dev_eui": "3076F5FFFEF4187A",
+      "role": "collar",
+      "label": "Collar 01"
+    },
+    {
+      "dev_eui": "A0B1C2FFFED3E4F5",
+      "role": "scale",
+      "label": "Station 01"
+    }
+  ]
+}

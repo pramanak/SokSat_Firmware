@@ -8,6 +8,7 @@ results are produced externally and posted by the teammate's pipeline/UI.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -50,6 +51,7 @@ class Settings:
     influx_bucket: str = "human-demo"
     cors_origins: str = "*"
     weight_window_s: float = 5.0
+    devices_path: Path | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -64,6 +66,11 @@ class Settings:
             influx_bucket=os.environ.get("INFLUX_BUCKET", "human-demo").strip(),
             cors_origins=os.environ.get("HUMAN_DEMO_CORS_ORIGINS", "*").strip(),
             weight_window_s=float(os.environ.get("HUMAN_DEMO_WEIGHT_WINDOW_S", "5")),
+            devices_path=(
+                Path(os.environ["HUMAN_DEMO_DEVICES"])
+                if os.environ.get("HUMAN_DEMO_DEVICES", "").strip()
+                else None
+            ),
         )
 
 
@@ -87,6 +94,7 @@ class LivePipeline:
         self.state = "disconnected"
         self.peer: str | None = None
         self.device_id: str | None = None
+        self.dev_eui: str | None = None
         self.frames = 0
         self.bytes = 0
         self.crc_errors = 0
@@ -102,6 +110,7 @@ class LivePipeline:
             "weight": None,
         }
         self.devices: dict[str, dict[str, Any]] = {}
+        self.registry = self._load_registry(self.settings.devices_path)
         self.activity: dict[str, Any] = {
             "label": "unknown",
             "confidence": 0.0,
@@ -113,6 +122,38 @@ class LivePipeline:
         self.parser = FrameStream()
         self._recent: deque[float] = deque(maxlen=256)
         self._lock = threading.Lock()
+
+    @staticmethod
+    def _load_registry(path: Path | None) -> dict[str, dict]:
+        """Load optional role/label metadata keyed by DevEUI."""
+
+        if path is None:
+            return {}
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError) as exc:
+            log.warning("device registry not loaded (%s): %s", path, exc)
+            return {}
+        registry: dict[str, dict] = {}
+        for item in data.get("devices", []):
+            eui = (
+                str(item.get("dev_eui", ""))
+                .replace(":", "")
+                .replace("-", "")
+                .lower()
+            )
+            if len(eui) != 16:
+                continue
+            registry[eui] = {
+                key: item[key] for key in ("role", "label") if key in item
+            }
+        return registry
+
+    def _default_device_id(self) -> str | None:
+        for info in self.devices.values():
+            if any(kind in info["latest"] for kind in ("imu", "temperature", "status")):
+                return info["device_id"]
+        return self.device_id
 
     # -- lifecycle -----------------------------------------------------
     async def start(self) -> None:
@@ -207,6 +248,7 @@ class LivePipeline:
             self.frames += 1
             self.bytes += len(raw)
             self.device_id = header.device_id
+            self.dev_eui = header.dev_eui
             previous = self.seq.get(kind)
             if previous is not None:
                 gap = (header.sequence_number - previous - 1) % 0x10000
@@ -216,7 +258,8 @@ class LivePipeline:
             latest = frame.as_dict()
             self.latest[kind] = latest
             device = self.devices.setdefault(
-                header.device_id, {"counts": {}, "latest": {}}
+                header.dev_eui,
+                {"device_id": header.device_id, "counts": {}, "latest": {}},
             )
             device["counts"][kind] = device["counts"].get(kind, 0) + 1
             device["latest"][kind] = latest
@@ -241,7 +284,10 @@ class LivePipeline:
             raise ValueError("activity label is required")
         if not 0.0 <= float(confidence) <= 1.0:
             raise ValueError("activity confidence must be between 0 and 1")
-        device = device_id or self.device_id
+        if device_id is None:
+            with self._lock:
+                device_id = self._default_device_id()
+        device = device_id
         activity = {
             "label": label,
             "confidence": float(confidence),
@@ -302,6 +348,7 @@ class LivePipeline:
                 "state": self.state,
                 "peer": self.peer,
                 "device_id": self.device_id,
+                "dev_eui": self.dev_eui,
                 "frames": self.frames,
                 "bytes": self.bytes,
                 "crc_errors": self.crc_errors,
@@ -314,15 +361,17 @@ class LivePipeline:
             }
             telemetry = dict(self.latest)
             pairing = self._weight_pairing()
-            devices = {
-                device_id: {
+            devices = {}
+            for dev_eui, info in self.devices.items():
+                entry = {
+                    "device_id": info["device_id"],
                     "counts": dict(info["counts"]),
                     "latest": {
                         kind: latest for kind, latest in info["latest"].items()
                     },
                 }
-                for device_id, info in self.devices.items()
-            }
+                entry.update(self.registry.get(dev_eui, {}))
+                devices[dev_eui] = entry
             activity = dict(self.activity)
             session_file = self.session.path if self.session is not None else None
 
