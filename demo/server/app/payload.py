@@ -48,6 +48,7 @@ WEIGHT_OVERLOAD = 1 << 2
 
 ACCEL_LSB_PER_G = 16384.0
 GYRO_LSB_PER_DPS = 131.0
+STANDARD_GRAVITY = 9.80665
 TICK_MS = 40
 IMU_MAX_ROWS = 17
 IMU_BODY_HEADER = 3
@@ -196,6 +197,9 @@ class ImuRow:
             "ax_g": round(self.ax_g, 6),
             "ay_g": round(self.ay_g, 6),
             "az_g": round(self.az_g, 6),
+            "ax_ms2": round(self.ax_g * STANDARD_GRAVITY, 6),
+            "ay_ms2": round(self.ay_g * STANDARD_GRAVITY, 6),
+            "az_ms2": round(self.az_g * STANDARD_GRAVITY, 6),
             "gx_dps": round(self.gx_dps, 4),
             "gy_dps": round(self.gy_dps, 4),
             "gz_dps": round(self.gz_dps, 4),
@@ -244,11 +248,33 @@ class TemperatureFrame:
     def overflow(self) -> bool:
         return bool(self.sensor_status & TEMP_OVERFLOW)
 
+    @property
+    def temperature_c(self) -> float | None:
+        """Single normalized reading: object on MLX frames, ambient on NTC."""
+
+        if self.object_valid:
+            return self.object_c
+        if self.ambient_valid:
+            return self.ambient_c
+        return None
+
+    @property
+    def sensor(self) -> str:
+        """Which sensor produced the temperature frame."""
+
+        if self.object_valid:
+            return "mlx90632"
+        if self.ambient_valid:
+            return "ntc"
+        return "none"
+
     def as_dict(self) -> dict:
         return {
             "header": self.header.as_dict(),
             "ambient_c": self.ambient_c,
             "object_c": self.object_c,
+            "temperature_c": self.temperature_c,
+            "sensor": self.sensor,
             "sensor_status": self.sensor_status,
             "ambient_valid": self.ambient_valid,
             "object_valid": self.object_valid,
@@ -329,6 +355,7 @@ class WeightFrame:
         return {
             "header": self.header.as_dict(),
             "weight_g": self.weight_g,
+            "weight_kg": round(self.weight_g / 1000.0, 3),
             "raw_counts": self.raw_counts,
             "status": self.status,
             "stable": self.stable,
@@ -625,10 +652,17 @@ class FrameStream:
 
     def __init__(self) -> None:
         self._buffer = bytearray()
+        self.crc_errors = 0
+        self.malformed = 0
+        self.last_error: str | None = None
 
     @property
     def buffered(self) -> int:
         return len(self._buffer)
+
+    @property
+    def errors(self) -> dict[str, int]:
+        return {"crc": self.crc_errors, "malformed": self.malformed}
 
     def feed_raw(self, data: bytes) -> list[tuple[bytes, Frame]]:
         """Incrementally parse frames and keep the original wire bytes."""
@@ -650,8 +684,19 @@ class FrameStream:
             candidate = bytes(self._buffer[:total])
             try:
                 frame = decode_frame(candidate)
-            except PayloadError:
-                del self._buffer[0]
+            except PayloadError as exc:
+                self.last_error = str(exc)
+                if self.last_error.startswith("bad crc"):
+                    self.crc_errors += 1
+                else:
+                    self.malformed += 1
+                # Resynchronise on the next magic instead of retrying every
+                # byte of the corrupt candidate (which would over-count).
+                next_index = self._buffer.find(MAGIC, 1)
+                if next_index < 0:
+                    self._buffer.clear()
+                    break
+                del self._buffer[:next_index]
                 continue
             del self._buffer[:total]
             frames.append((candidate, frame))

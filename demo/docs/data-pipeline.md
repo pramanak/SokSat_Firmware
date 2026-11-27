@@ -11,9 +11,9 @@ described here.
 
 ```mermaid
 flowchart LR
-    subgraph Collar["ESP32 collar + scale"]
+    subgraph Collar["ESP32-S3 collar + scale"]
         MPU["MPU6050<br/>25 Hz"] --> FW["Firmware<br/>frame encoder"]
-        MLX["MLX90632<br/>1 Hz"] --> FW
+        NTC["NTC 10k<br/>1 Hz"] --> FW
         HX["HX711 + load cell<br/>10 SPS"] --> SCALEFW["Scale firmware<br/>frame encoder"]
         FW --> BLE["BLE NUS<br/>notify / write"]
         SCALEFW --> BLE
@@ -24,13 +24,14 @@ flowchart LR
     BRIDGE -->|"TCP 9000"| API["human-demo-api<br/>FastAPI"]
     API -->|"line protocol"| INFLUX[("InfluxDB 2.7<br/>bucket human-demo")]
     API -->|"JSONL"| SESS[("human-demo-sessions<br/>volume")]
-    API -->|"REST 8000"| CONSUMER["Downstream consumer<br/>/api/status, /docs"]
+    API -->|"REST 8000"| CONSUMER["Downstream consumer<br/>/api/live, /api/status, /docs"]
+    API -->|"WS /ws/live"| UI["Judge UI<br/>live telemetry"]
     CLASSIFIER["Activity producer<br/>UI / classifier"] -->|"POST /api/activity"| API
 ```
 
 | Stage | Component | Transport / format | Rate | Destination |
 |---|---|---|---|---|
-| Acquisition | ESP32 + MPU6050 + MLX90632 | I2C sensors, binary COM-01 frames | 25 Hz IMU, 1 Hz temp/status | BLE notify, USB serial |
+| Acquisition | ESP32-S3 + MPU6050 + NTC 10k | I2C/ADC sensors, binary COM-01 frames | 25 Hz IMU, 1 Hz temp/status | BLE notify, USB serial |
 | Acquisition | ESP32 + HX711 + load cell | 24-bit ADC, binary COM-01 weight frames | 10 SPS, stable + 1 Hz | BLE notify, USB serial |
 | Link | Host bridge | BLE NUS or serial → TCP | continuous | `human-demo-api:9000` |
 | Processing | `human-demo-api` | Python, `payload.FrameStream` | per frame | state + storage |
@@ -45,15 +46,14 @@ flowchart LR
 |---|---|---|---|
 | Acceleration | MPU6050 | ±2 g, 16384 counts/g, DLPF 20 Hz | `ax`, `ay`, `az` |
 | Rotation | MPU6050 | ±250 dps, 131 counts/dps | `gx`, `gy`, `gz` |
-| Ambient temperature | MLX90632 | factory EEPROM calibration | `ambient_c` (0.01 °C) |
-| Object temperature | MLX90632 | factory EEPROM calibration | `object_c` (0.01 °C) |
+| Ambient temperature | NTC 10k 1% | 10k divider to 3V3, 100nF filter, ADC1 | `ambient_c` (0.01 °C) |
 | LED / beacon state | firmware | — | `led_state`, flash counters |
 | Battery | firmware | 0 when no ADC is fitted | `battery_mv` |
 
 The MPU6050 is sampled at **25 Hz** and batched into **17 rows** per frame,
 which is 680 ms of data. If fewer than 17 rows are held and no sample arrives
-for 1 s, the firmware flushes a partial batch. The MLX90632 is read once per
-second by a dedicated FreeRTOS task so its blocking conversion never stalls
+for 1 s, the firmware flushes a partial batch. The NTC is read once per
+second by a dedicated FreeRTOS task, so the 16-sample ADC filter never stalls
 the 25 Hz sampler.
 
 ### Frame contract
@@ -65,7 +65,7 @@ length and CRC-16/CCITT-FALSE.
 | Type | Name | Frame size | Cadence | Key fields |
 |---|---|---|---|---|
 | `0x01` | IMU | 234 B | every 17 samples (680 ms) | `tick`, 17 × (`ax`,`ay`,`az`,`gx`,`gy`,`gz`) |
-| `0x02` | Temperature | 32 B | 1 Hz | `ambient_c`, `object_c`, `sensor_status` |
+| `0x02` | Temperature | 32 B | 1 Hz | `ambient_c` (NTC), `object_c` (legacy), `sensor_status` |
 | `0x03` | Status / LED | 37 B | on change + 1 Hz | `led_state`, beacon flags, flash counters, battery, error |
 | `0x04` | Weight | 36 B | stable change + 1 Hz | `weight_g`, `raw_counts`, stable/calibrated/overload |
 
@@ -183,7 +183,7 @@ stored is the decoded sensor stream plus any external activity result.
 | Measurement | Tags | Fields |
 |---|---|---|
 | `human_demo_imu` | `device_id`, `dev_eui` | `sequence`, `uptime_ms`, `sample`, `tick`, `ax_g`, `ay_g`, `az_g`, `gx_dps`, `gy_dps`, `gz_dps` |
-| `human_demo_temperature` | `device_id`, `dev_eui` | `sequence`, `uptime_ms`, `ambient_c`, `object_c`, `ambient_valid`, `object_valid`, `overflow` |
+| `human_demo_temperature` | `device_id`, `dev_eui` | `sequence`, `uptime_ms`, `ambient_c`, `object_c`, `temperature_c`, `sensor`, `ambient_valid`, `object_valid`, `overflow` |
 | `human_demo_status` | `device_id`, `dev_eui` | `sequence`, `uptime_ms`, `led_state`, `beacon_active`, `campaign_running`, `flashes_total`, `flashes_remaining`, `battery_mv`, `error_code` |
 | `human_demo_weight` | `device_id`, `dev_eui` | `sequence`, `uptime_ms`, `weight_g`, `raw_counts`, `stable`, `calibrated`, `overload` |
 | `human_demo_activity` | `device_id`, `dev_eui`, `label`, `source` | `confidence`, `detail` (JSON string) |
@@ -202,7 +202,10 @@ volume at `/data/sessions`:
 ```
 
 The files are an independent replay/audit artifact and are not required for
-the live API.
+the live API. They are exposed through `GET /api/sessions`,
+`GET /api/sessions/{name}`, `GET /api/sessions/{name}/records` and
+`GET /api/sessions/{name}/download`; see
+[live-contract.md](live-contract.md).
 
 ### Volumes and lifecycle
 
@@ -226,7 +229,10 @@ removes them with confirmation. Both operate only on `human-demo-*` resources.
 | Last frame age | bridge and API status | liveness |
 | Reconnects | bridge status | BLE/TCP recovery count |
 | API health | `GET :8000/api/health` | container health |
-| API status | `GET :8000/api/status` | link, devices, latest telemetry, weight pairing, activity, storage |
+| API status | `GET :8000/api/status` | link, devices, latest telemetry, weight pairing, activity, storage, freshness |
+| Live snapshot | `GET :8000/api/live` | flat UI snapshot: activity, NTC temperature, motion, weight, freshness |
+| Live stream | `WS :8000/ws/live` | frame/activity/link events, replay and kind filters |
+| Recordings | `GET :8000/api/sessions` | JSONL sessions, metadata, records and download |
 | API docs | `GET :8000/docs` | OpenAPI for downstream consumers |
 | Container logs | `docker compose logs api` / `logs influxdb` | processing and Influx errors |
 | LED | collar | heartbeat, MPU error, prediction, beacon |

@@ -20,7 +20,7 @@ stack, verifying telemetry, offline images, updates and demo-day checks.
 | Demo code lives in | `demo/` |
 | Stack | ESP32 collar → BLE → host bridge → API + InfluxDB containers |
 | Host ports | 9000 bridge, 8000 API, 18086 InfluxDB |
-| Images | `human-demo-api:0.1.0` (built from source), `influxdb:2.7` |
+| Images | `human-demo-api:0.2.0` (built from source), `influxdb:2.7` |
 
 Only this repository is needed. Do **not** clone or point anything at a cattle
 production repository, broker or database.
@@ -33,9 +33,7 @@ those folders alone.
 
 | Situation | Checkout |
 |---|---|
-| PRs #1, #2, #3 and #4 have been merged into `Dev` | `Dev`, or the release tag `demo-v1.0.0` |
-| PRs are still open | `DATA-03--Integrate-Human-Demo-Data-Pipeline` (contains COM-01/02, DATA-01 and DATA-03) |
-| Only the payload / link / environment layers | `COM-01--...` / `COM-02--...` / `DATA-01--...` |
+| Current demo | `Dev`, or the release tag `demo-v1.0.0` |
 
 The branches are **stacked**, so the merge order is:
 
@@ -43,9 +41,10 @@ The branches are **stacked**, so the merge order is:
 COM-01 → COM-02 → DATA-01 → DATA-03
 ```
 
-> DATA-03 note: the live API currently exposes `health`, `status`, `activity`
-> and `command` endpoints. The judge UI/WebSocket contract is still pending;
-> see [pipeline-notes.md](pipeline-notes.md).
+> DATA-03 note: the live API exposes `health`, `status`, `live`, the
+> `/ws/live` WebSocket stream, `activity`, `command` and the session recording
+> endpoints. The UI contract is `1.0`; see
+> [live-contract.md](live-contract.md).
 
 For demo day, use a tag rather than a moving branch (see §8).
 
@@ -100,9 +99,8 @@ Then enter the repository and check out the branch/tag:
 ```bash
 cd Collar_Firmware_Human_Demo
 git fetch --all --tags
-git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline     # while PRs are open
-# or, after merge:
-# git checkout Dev
+git checkout Dev
+# or, for a release:
 # git checkout demo-v1.0.0
 ```
 
@@ -161,7 +159,7 @@ Follow §2, then:
 ```bash
 cd Collar_Firmware_Human_Demo
 git fetch --all --tags
-git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline     # or Dev / demo-v1.0.0
+git checkout Dev     # or demo-v1.0.0
 ```
 
 ### 3.5 Install and pre-flight
@@ -257,7 +255,7 @@ gh auth login
 gh repo clone pramanak/Collar_Firmware_Human_Demo
 cd Collar_Firmware_Human_Demo
 git fetch --all --tags
-git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline
+git checkout Dev
 ```
 
 ### 4.3 Install and pre-flight
@@ -297,8 +295,8 @@ On a machine with the repo and network:
 ```bash
 docker pull influxdb:2.7
 docker pull python:3.12-slim
-docker build -f demo/docker/api.Dockerfile -t human-demo-api:0.1.0 demo
-docker save influxdb:2.7 python:3.12-slim human-demo-api:0.1.0 -o human-demo-images.tar
+docker build -f demo/docker/api.Dockerfile -t human-demo-api:0.2.0 demo
+docker save influxdb:2.7 python:3.12-slim human-demo-api:0.2.0 -o human-demo-images.tar
 ```
 
 Copy `human-demo-images.tar` to the demo machine, then:
@@ -311,7 +309,7 @@ docker compose --env-file demo/.env.demo -f demo/docker-compose.yml up -d --no-b
 Check that the image architecture matches the laptop:
 
 ```bash
-docker image inspect human-demo-api:0.1.0 --format '{{.Architecture}}'
+docker image inspect human-demo-api:0.2.0 --format '{{.Architecture}}'
 ```
 
 `amd64` is expected for both the Windows and Ubuntu laptops. If the laptop is

@@ -83,7 +83,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(status["telemetry"]["temperature"]["ambient_c"], 23.45, places=2)
         self.assertTrue(status["telemetry"]["status"]["beacon_active"])
         self.assertEqual(len(self.influx.frames), 3)
-        self.assertEqual(status["contract"], "draft; UI schema pending")
+        self.assertEqual(status["contract"], "1.0")
 
     async def test_weight_frame_is_stored_and_paired(self) -> None:
         self.pipeline.feed_bytes(bytes.fromhex(golden.TEMPERATURE_HEX))
@@ -178,6 +178,55 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             self.pipeline.set_activity("", 0.5)
         with self.assertRaises(ValueError):
             self.pipeline.set_activity("walking", 1.5)
+
+    async def test_error_counters(self) -> None:
+        bad = bytearray(bytes.fromhex(golden.TEMPERATURE_HEX))
+        bad[-1] ^= 0xFF
+        self.pipeline.feed_bytes(bytes(bad) + bytes.fromhex(golden.STATUS_HEX))
+        status = self.pipeline.status()
+        self.assertEqual(status["link"]["crc_errors"], 1)
+        self.assertEqual(status["link"]["malformed"], 0)
+        self.assertEqual(status["link"]["counts"]["status"], 1)
+
+    async def test_live_snapshot_and_freshness(self) -> None:
+        before = self.pipeline.live()
+        self.assertTrue(before["freshness"]["stale"])
+        self.assertIsNone(before["temperature"]["c"])
+        self.assertEqual(before["activity"]["classes"],
+                         ["standing", "walking", "running"])
+        self.assertEqual(before["activity"]["probs"]["walking"], 0.0)
+
+        self.pipeline.feed_bytes(bytes.fromhex(golden.TEMPERATURE_HEX))
+        after = self.pipeline.live()
+        self.assertFalse(after["freshness"]["stale"])
+        self.assertEqual(after["temperature"]["sensor"], "mlx90632")
+        self.assertAlmostEqual(after["temperature"]["c"], 36.72, places=2)
+        self.assertIn("temperature", after["freshness"]["streams"])
+
+    async def test_bridge_takeover(self) -> None:
+        first_reader, first_writer = await asyncio.open_connection(
+            "127.0.0.1", self.pipeline.tcp_port
+        )
+        await self.wait_until(
+            lambda: self.pipeline.status()["link"]["bridge_connections"] == 1
+        )
+        second_reader, second_writer = await asyncio.open_connection(
+            "127.0.0.1", self.pipeline.tcp_port
+        )
+        await self.wait_until(
+            lambda: self.pipeline.status()["link"]["takeovers"] == 1
+        )
+        status = self.pipeline.status()
+        self.assertEqual(status["link"]["bridge_connections"], 2)
+        self.assertEqual(status["link"]["state"], "connected")
+
+        first_writer.close()
+        second_writer.close()
+        await first_writer.wait_closed()
+        await second_writer.wait_closed()
+        await self.wait_until(
+            lambda: self.pipeline.status()["link"]["state"] == "disconnected"
+        )
 
 
 if __name__ == "__main__":

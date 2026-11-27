@@ -74,24 +74,29 @@ Send 17 samples per frame, oldest first, at 25 Hz.
 
 ## `type = 0x02` — Temperature (body 5 B, frame 32 B)
 
-MLX90632 only (no NTC, no MPU die temperature).
+The demo collar uses a **10k NTC** (R25 = 10k, Beta 3950) on the ambient
+channel. `object_c` is kept for wire compatibility and is marked invalid by
+the NTC firmware. Older MLX90632 captures still decode; the server normalizes
+both variants to `temperature_c` and `sensor`.
 
 | Body off | Size | Field | Type | Meaning |
 |---|---|---|---|---|
-| 0 | 2 | `ambient_c` | i16 | ambient temperature, 0.01 °C |
-| 2 | 2 | `object_c` | i16 | object temperature, 0.01 °C |
+| 0 | 2 | `ambient_c` | i16 | NTC temperature, 0.01 °C |
+| 2 | 2 | `object_c` | i16 | object temperature, 0.01 °C (legacy) |
 | 4 | 1 | `sensor_status` | u8 | see below |
 
 | Bit | Name | Meaning |
 |---|---|---|
-| 0 | `AMBIENT_VALID` | `ambient_c` is valid |
-| 1 | `OBJECT_VALID` | `object_c` is valid |
+| 0 | `AMBIENT_VALID` | `ambient_c` is valid (NTC) |
+| 1 | `OBJECT_VALID` | `object_c` is valid (MLX legacy) |
 | 2 | `OVERFLOW` | sensor range overflow |
 | 3–7 | reserved | must be `0` |
 
-- Emit once per second. If the MLX conversion is slower, send when the reading
-  is ready, at most 2 s apart.
+- Emit once per second from the NTC task (16 ADC samples, trim 3, average 10).
 - An invalid reading is `0`; the matching `sensor_status` bit is clear.
+- Decoder normalization: `temperature_c` is `object_c` when `OBJECT_VALID` is
+  set (legacy MLX), otherwise `ambient_c` when `AMBIENT_VALID` is set (NTC);
+  `sensor` is `mlx90632`, `ntc` or `none`.
 
 ## `type = 0x04` — Weight (body 9 B, frame 36 B)
 
