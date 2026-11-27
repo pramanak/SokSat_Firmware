@@ -1,24 +1,17 @@
 #pragma once
 
 /**
- * Board pin map.
+ * Board pin map for the Waveshare ESP32-S3-Zero.
  *
- * ESP32-C3 Super Mini (demo):
- *   GPIO4  I2C SDA (MPU6050 + MLX90632)
- *   GPIO5  I2C SCL
- *   GPIO8  onboard LED, active low
+ *   GPIO8  I2C SDA (MPU6050)
+ *   GPIO9  I2C SCL
+ *   GPIO4  NTC divider (ADC1_CH3)
+ *   GPIO21 onboard WS2812 RGB LED
  *
- * Classic ESP32 (older board):
- *   GPIO21 SDA, GPIO22 SCL, GPIO2 LED active high
+ * Avoid the strapping pins (GPIO0, 3, 45, 46), native USB (GPIO19/20),
+ * UART0 (GPIO43/44) and the PSRAM pins (GPIO33-37).
  */
-#if defined(CONFIG_IDF_TARGET_ESP32C3)
-constexpr int kI2cSdaPin = 4;
-constexpr int kI2cSclPin = 5;
-constexpr int kLedPin = 8;
-constexpr bool kLedActiveLow = true;
-#else
-constexpr int kI2cSdaPin = 21;
-constexpr int kI2cSclPin = 22;
-constexpr int kLedPin = 2;
-constexpr bool kLedActiveLow = false;
-#endif
+constexpr int kI2cSdaPin = 8;
+constexpr int kI2cSclPin = 9;
+constexpr int kNtcPin = 4;
+constexpr int kLedPin = 21;

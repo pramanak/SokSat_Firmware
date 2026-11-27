@@ -10,12 +10,8 @@
 #include <string.h>
 #include <strings.h>
 
-extern "C" {
-#include "mlx90632_depends.h"
-}
-
 #include "board.h"
-#include "mlx_sensor.h"
+#include "ntc_sensor.h"
 #include "telemetry_packet.h"
 
 namespace {
@@ -52,16 +48,12 @@ constexpr uint8_t kResultOk = 0;
 constexpr uint8_t kResultRejected = 1;
 
 void ledWrite(bool on) {
-    if (kLedActiveLow) {
-        digitalWrite(kLedPin, on ? LOW : HIGH);
-    } else {
-        digitalWrite(kLedPin, on ? HIGH : LOW);
-    }
+    // The Zero has a single onboard WS2812; use green for every on-state.
+    rgbLedWrite(kLedPin, 0, on ? 64 : 0, 0);
 }
 
 MPU6050 mpu;
-MlxSensor mlx;
-SemaphoreHandle_t i2cMutex = nullptr;
+NtcSensor ntc;
 
 BLEServer *bleServer = nullptr;
 BLECharacteristic *txChar = nullptr;
@@ -87,7 +79,7 @@ uint32_t lastStatusMs = 0;
 uint32_t nextSampleUs = 0;
 
 bool mpuReady = false;
-bool mlxReady = false;
+bool ntcReady = false;
 uint32_t mpuRetryAt = 0;
 
 /* LED state, only touched from loop(). */
@@ -126,13 +118,12 @@ volatile bool g_commandPending = false;
 
 struct TemperatureReading {
     float ambient_c;
-    float object_c;
     bool valid;
     uint32_t at_ms;
     uint32_t version;
 };
 
-TemperatureReading g_temperature{0.0f, 0.0f, false, 0, 0};
+TemperatureReading g_temperature{0.0f, false, 0, 0};
 portMUX_TYPE g_temperatureMux = portMUX_INITIALIZER_UNLOCKED;
 
 uint8_t blinksForLabel(const char *label) {
@@ -327,14 +318,12 @@ void flushTemperature() {
     }
     lastTemperatureVersion = reading.version;
 
-    const uint8_t sensorStatus =
-        reading.valid ? (telemetry::kTempAmbientValid | telemetry::kTempObjectValid) : 0;
+    const uint8_t sensorStatus = reading.valid ? telemetry::kTempAmbientValid : 0;
     const int16_t ambient = reading.valid ? telemetry::centiCelsius(reading.ambient_c) : 0;
-    const int16_t object = reading.valid ? telemetry::centiCelsius(reading.object_c) : 0;
 
     const size_t length = telemetry::encodeTemperature(
         frameBuffer, sizeof(frameBuffer), deviceId, temperatureSequence,
-        currentTimestampMs(), millis(), ambient, object, sensorStatus, 0);
+        currentTimestampMs(), millis(), ambient, 0, sensorStatus, 0);
     if (length == 0) {
         return;
     }
@@ -347,7 +336,7 @@ uint8_t currentLedState() {
     if (campaignActive) {
         return 2;  // beacon
     }
-    if (!mpuReady || !mlxReady) {
+    if (!mpuReady || !ntcReady) {
         return 3;  // error
     }
     if (!deviceConnected) {
@@ -376,7 +365,7 @@ void flushStatus() {
     if (!mpuReady) {
         errorCode |= 0x01;
     }
-    if (!mlxReady) {
+    if (!ntcReady) {
         errorCode |= 0x02;
     }
 
@@ -553,15 +542,13 @@ void serviceLed() {
     }
 }
 
-void mlxTask(void *) {
+void ntcTask(void *) {
     for (;;) {
-        float ambient = 0.0f;
-        float object = 0.0f;
-        const bool ok = mlx.read(ambient, object);
+        float celsius = 0.0f;
+        const bool ok = ntc.read(celsius);
 
         taskENTER_CRITICAL(&g_temperatureMux);
-        g_temperature.ambient_c = ambient;
-        g_temperature.object_c = object;
+        g_temperature.ambient_c = celsius;
         g_temperature.valid = ok;
         g_temperature.at_ms = millis();
         ++g_temperature.version;
@@ -573,29 +560,14 @@ void mlxTask(void *) {
 
 }  // namespace
 
-extern "C" void soksat_i2c_lock(void) {
-    if (i2cMutex != nullptr) {
-        xSemaphoreTake(i2cMutex, portMAX_DELAY);
-    }
-}
-
-extern "C" void soksat_i2c_unlock(void) {
-    if (i2cMutex != nullptr) {
-        xSemaphoreGive(i2cMutex);
-    }
-}
-
 void setup() {
     Serial.begin(115200);
-    pinMode(kLedPin, OUTPUT);
     ledWrite(true);
     delay(1000);
     ledWrite(false);
 
     Wire.begin(kI2cSdaPin, kI2cSclPin);
     Wire.setClock(100000);
-    i2cMutex = xSemaphoreCreateMutex();
-    mlx90632_set_bus_lock(soksat_i2c_lock, soksat_i2c_unlock);
 
     esp_read_mac(deviceId, ESP_MAC_WIFI_STA);
     Serial.printf("Soksat Human Demo collar %02X:%02X:%02X:%02X:%02X:%02X\n", deviceId[0],
@@ -609,15 +581,15 @@ void setup() {
         Serial.println("MPU6050 not ready - will retry");
     }
 
-    mlxReady = mlx.begin();
-    if (mlxReady) {
-        Serial.println("MLX90632 ready");
+    ntcReady = ntc.begin();
+    if (ntcReady) {
+        Serial.println("NTC ready");
     } else {
-        Serial.printf("MLX90632 init failed: %s\n", mlx.lastError());
+        Serial.printf("NTC init failed: %s\n", ntc.lastError());
     }
 
     setupBle();
-    xTaskCreate(mlxTask, "mlx", 6144, nullptr, 1, nullptr);
+    xTaskCreate(ntcTask, "ntc", 4096, nullptr, 1, nullptr);
 
     nextSampleUs = micros();
     lastSampleMs = millis();
@@ -661,10 +633,8 @@ void loop() {
 
         if (mpuReady) {
             telemetry::ImuSample sample{};
-            soksat_i2c_lock();
             mpu.getMotion6(&sample.ax, &sample.ay, &sample.az, &sample.gx, &sample.gy,
                            &sample.gz);
-            soksat_i2c_unlock();
 
             rows[rowCount++] = sample;
             ++nextTick;
