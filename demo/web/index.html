@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>សុខសត្វ — ការបង្ហាញផ្ទាល់</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-name">សុខសត្វ</div>
+        <div class="brand-sub">ការបង្ហាញផ្ទាល់</div>
+      </div>
+      <div class="pills">
+        <div class="pill pill-gray" id="connection-pill">
+          <span class="dot"></span>
+          <span id="connection-text">កំពុងភ្ជាប់</span>
+        </div>
+        <div class="pill pill-blue" id="data-pill">
+          <span class="dot"></span>
+          <span id="data-text">ទិន្នន័យទាន់សម័យ</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="banner" id="stale-banner" hidden>
+      <div class="banner-title">
+        <span class="banner-icon">!</span>
+        <span>ទិន្នន័យមិនធ្វើបច្ចុប្បន្នភាព</span>
+      </div>
+      <div class="banner-sub" id="stale-banner-sub">ធ្វើបច្ចុប្បន្នភាពចុងក្រោយ --</div>
+    </div>
+
+    <main class="grid">
+      <section class="card activity-card">
+        <div class="card-title">សកម្មភាព</div>
+        <div class="activity-value" id="activity-label">មិនដឹង</div>
+        <div class="activity-bar" id="activity-bar"></div>
+        <div class="activity-legend" id="activity-legend"></div>
+      </section>
+
+      <section class="card temperature-card">
+        <div class="card-title">សីតុណ្ហភាព</div>
+        <div class="temperature-main">
+          <span class="temperature-value" id="temperature-value">--</span>
+          <span class="unit">°C</span>
+        </div>
+        <div class="temperature-rows">
+          <div class="reading-row">
+            <span>NTC 10k 1%</span>
+            <span class="reading-value" id="temperature-ntc">--</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card motion-card">
+        <div class="card-title">ឧបករណ៍វាស់ការបង្កើនល្បឿន</div>
+        <div class="axis-list">
+          <div class="axis-row">
+            <span class="axis-label">X</span>
+            <canvas class="spark" data-axis="ax" height="28"></canvas>
+            <span class="axis-value" data-value="ax">--</span>
+            <span class="axis-unit">m/s²</span>
+          </div>
+          <div class="axis-row">
+            <span class="axis-label">Y</span>
+            <canvas class="spark" data-axis="ay" height="28"></canvas>
+            <span class="axis-value" data-value="ay">--</span>
+            <span class="axis-unit">m/s²</span>
+          </div>
+          <div class="axis-row">
+            <span class="axis-label">Z</span>
+            <canvas class="spark" data-axis="az" height="28"></canvas>
+            <span class="axis-value" data-value="az">--</span>
+            <span class="axis-unit">m/s²</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card rotation-card">
+        <div class="card-title">ឧបករណ៍វាស់ការបង្វិល</div>
+        <div class="axis-list">
+          <div class="axis-row">
+            <span class="axis-label">X</span>
+            <canvas class="spark" data-axis="gx" height="28"></canvas>
+            <span class="axis-value" data-value="gx">--</span>
+            <span class="axis-unit">°/s</span>
+          </div>
+          <div class="axis-row">
+            <span class="axis-label">Y</span>
+            <canvas class="spark" data-axis="gy" height="28"></canvas>
+            <span class="axis-value" data-value="gy">--</span>
+            <span class="axis-unit">°/s</span>
+          </div>
+          <div class="axis-row">
+            <span class="axis-label">Z</span>
+            <canvas class="spark" data-axis="gz" height="28"></canvas>
+            <span class="axis-value" data-value="gz">--</span>
+            <span class="axis-unit">°/s</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card weight-card">
+        <div class="card-title">ទម្ងន់</div>
+        <div class="weight-value">
+          <span class="weight-number" id="weight-value">--</span>
+          <span class="weight-unit">គីឡូក្រាម</span>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer" id="last-updated">ធ្វើបច្ចុប្បន្នភាពចុងក្រោយ --</footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

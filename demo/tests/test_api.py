@@ -123,6 +123,20 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(writer.data, b"BEACON:5\n")
 
+    def test_web_dashboard(self) -> None:
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("សុខសត្វ", response.text)
+        self.assertIn("សកម្មភាព", response.text)
+
+        css = self.client.get("/styles.css")
+        self.assertEqual(css.status_code, 200)
+        self.assertIn("--navy", css.text)
+
+        script = self.client.get("/app.js")
+        self.assertEqual(script.status_code, 200)
+        self.assertIn("/ws/live", script.text)
+
     def test_live_snapshot(self) -> None:
         pipeline = self.client.app.state.pipeline
         body = self.client.get("/api/live").json()

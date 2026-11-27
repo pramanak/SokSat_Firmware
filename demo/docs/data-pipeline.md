@@ -230,6 +230,7 @@ removes them with confirmation. Both operate only on `human-demo-*` resources.
 | Reconnects | bridge status | BLE/TCP recovery count |
 | API health | `GET :8000/api/health` | container health |
 | API status | `GET :8000/api/status` | link, devices, latest telemetry, weight pairing, activity, storage, freshness |
+| Live dashboard | `GET :8000/` | Khmer UI: activity, NTC, motion, rotation, weight, stale banner |
 | Live snapshot | `GET :8000/api/live` | flat UI snapshot: activity, NTC temperature, motion, weight, freshness |
 | Live stream | `WS :8000/ws/live` | frame/activity/link events, replay and kind filters |
 | Recordings | `GET :8000/api/sessions` | JSONL sessions, metadata, records and download |

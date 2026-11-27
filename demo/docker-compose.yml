@@ -29,7 +29,7 @@ services:
       com.soksat.environment: human-demo
 
   api:
-    image: human-demo-api:0.2.0
+    image: human-demo-api:0.3.0
     build:
       context: .
       dockerfile: docker/api.Dockerfile

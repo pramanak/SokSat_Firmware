@@ -50,4 +50,13 @@ docker network ls --filter name=human-demo-net
 docker volume ls --filter name=human-demo-
 
 Write-Host ""
+Write-Host "7) dashboard"
+try {
+    Invoke-WebRequest -Uri "http://127.0.0.1:8000/" -UseBasicParsing -TimeoutSec 3 | Out-Null
+    Write-Host "dashboard ok"
+} catch {
+    Write-Host "FAIL: dashboard is not reachable"
+}
+
+Write-Host ""
 Write-Host "Verification finished."

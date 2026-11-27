@@ -42,4 +42,8 @@ docker network ls --filter name=human-demo-net
 docker volume ls --filter name=human-demo-
 
 echo
+echo "7) dashboard"
+curl -fsS --max-time 3 http://127.0.0.1:8000/ >/dev/null && echo "dashboard ok"
+
+echo
 echo "Verification finished."

@@ -20,7 +20,7 @@ stack, verifying telemetry, offline images, updates and demo-day checks.
 | Demo code lives in | `demo/` |
 | Stack | ESP32 collar → BLE → host bridge → API + InfluxDB containers |
 | Host ports | 9000 bridge, 8000 API, 18086 InfluxDB |
-| Images | `human-demo-api:0.2.0` (built from source), `influxdb:2.7` |
+| Images | `human-demo-api:0.3.0` (built from source), `influxdb:2.7` |
 
 Only this repository is needed. Do **not** clone or point anything at a cattle
 production repository, broker or database.
@@ -295,8 +295,8 @@ On a machine with the repo and network:
 ```bash
 docker pull influxdb:2.7
 docker pull python:3.12-slim
-docker build -f demo/docker/api.Dockerfile -t human-demo-api:0.2.0 demo
-docker save influxdb:2.7 python:3.12-slim human-demo-api:0.2.0 -o human-demo-images.tar
+docker build -f demo/docker/api.Dockerfile -t human-demo-api:0.3.0 demo
+docker save influxdb:2.7 python:3.12-slim human-demo-api:0.3.0 -o human-demo-images.tar
 ```
 
 Copy `human-demo-images.tar` to the demo machine, then:
@@ -309,7 +309,7 @@ docker compose --env-file demo/.env.demo -f demo/docker-compose.yml up -d --no-b
 Check that the image architecture matches the laptop:
 
 ```bash
-docker image inspect human-demo-api:0.2.0 --format '{{.Architecture}}'
+docker image inspect human-demo-api:0.3.0 --format '{{.Architecture}}'
 ```
 
 `amd64` is expected for both the Windows and Ubuntu laptops. If the laptop is

@@ -32,6 +32,7 @@ collar ──BLE──▶ bridge.py ──TCP 9000──▶ human-demo-api
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/` | bundled live dashboard |
 | GET | `/api/health` | container health |
 | GET | `/api/status` | operations snapshot: link, freshness, devices, telemetry, storage |
 | GET | `/api/live` | flat UI snapshot (activity, NTC, motion, weight, freshness) |
@@ -42,6 +43,12 @@ collar ──BLE──▶ bridge.py ──TCP 9000──▶ human-demo-api
 | GET | `/api/sessions/{name}` | recording metadata |
 | GET | `/api/sessions/{name}/records` | recording records |
 | GET | `/api/sessions/{name}/download` | NDJSON download |
+
+### `GET /`
+
+The bundled dashboard from `demo/web/`: Khmer layout, NTC temperature,
+activity bar, accelerometer/gyroscope sparklines, weight, connection pills and
+the stale-data banner. It loads `/api/live` once and then follows `/ws/live`.
 
 ### `GET /api/live`
 
@@ -138,7 +145,7 @@ NDJSON (`application/x-ndjson`).
 
 ## Docker
 
-- service `human-demo-api` (image `human-demo-api:0.2.0`)
+- service `human-demo-api` (image `human-demo-api:0.3.0`)
 - ports `127.0.0.1:8000` (REST/WS) and `127.0.0.1:9000` (bridge)
 - InfluxDB stays on `human-demo-influxdb`
 - sessions in the `human-demo-sessions` volume

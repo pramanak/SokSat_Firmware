@@ -6,6 +6,13 @@ and additive changes are allowed within the same major version.
 Base URL: `http://127.0.0.1:8000` (REST) and `ws://127.0.0.1:8000/ws/live`.
 All timestamps are Unix seconds unless the field name ends in `_ms`.
 
+## Bundled dashboard
+
+`GET /` serves the reference dashboard from `demo/web/` (Khmer labels, NTC
+temperature, activity classes, accelerometer/gyro sparklines and weight). It
+uses the same `/api/live` snapshot for the first paint and `/ws/live` for
+updates. `GET /docs` remains the OpenAPI page.
+
 ## REST snapshot — `GET /api/live`
 
 A flat, UI-ready snapshot. It is safe to poll at 1 Hz; use the WebSocket for

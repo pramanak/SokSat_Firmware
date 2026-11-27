@@ -190,7 +190,7 @@ git checkout <previous-commit>
 docker compose --env-file demo/.env.demo -f demo/docker-compose.yml up -d --build
 ```
 
-The API image is tagged `human-demo-api:0.2.0`; bump the tag when the API code
+The API image is tagged `human-demo-api:0.3.0`; bump the tag when the API code
 changes so an older image remains available for rollback.
 
 ## Troubleshooting

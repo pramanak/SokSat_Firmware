@@ -9,6 +9,7 @@ COPY server/requirements.txt /app/server/requirements.txt
 RUN pip install --no-cache-dir -r /app/server/requirements.txt
 
 COPY server/app /app/server/app
+COPY web /app/web
 COPY tools/influx_writer.py /app/tools/influx_writer.py
 COPY tools/session_log.py /app/tools/session_log.py
 

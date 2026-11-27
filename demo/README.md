@@ -41,6 +41,9 @@ No collar? Replay the committed capture:
 ./demo/scripts/bridge.sh --transport replay --replay-file demo/tests/data/replay.frames
 ```
 
+Open **http://127.0.0.1:8000/** for the live dashboard (NTC, activity,
+motion, rotation, weight) or **http://127.0.0.1:8000/docs** for the API.
+
 ## What to pull
 
 | Situation | Use |
@@ -74,6 +77,7 @@ demo/
 ├── server/app/live.py     TCP pipeline, live state, WebSocket event bus
 ├── server/app/main.py     FastAPI endpoints
 ├── server/app/sessions.py JSONL recording index
+├── web/                   live dashboard (index.html, styles.css, app.js)
 ├── tools/                 bridge.py, receiver.py, Influx/session writers
 ├── scripts/               install, doctor, verify, backup, reset, bridge
 ├── tests/                 codec, communication, storage, deployment tests
@@ -118,8 +122,8 @@ python -m unittest discover -s demo/tests
 ```
 
 Covers the frame codec, BLE chunking, bridge/receiver loopback, Influx line
-protocol, JSONL sessions, WebSocket streaming, recording endpoints and compose
-isolation. No collar hardware is needed.
+protocol, JSONL sessions, WebSocket streaming, recording endpoints, the
+dashboard mount and compose isolation. No collar hardware is needed.
 
 ```bash
 cd demo/tests
@@ -132,6 +136,8 @@ python -m unittest discover -s .
 - COM-02 — wireless communication
 - DATA-01 — dedicated Docker environment
 - DATA-03 — live API, WebSocket stream and JSONL recordings (contract `1.0`)
+- Live dashboard — NTC, activity, motion, rotation and weight at `/`
 
 The judge UI can bind to `GET /api/live`, `WS /ws/live` and the session
-endpoints; see [live-contract.md](docs/live-contract.md).
+endpoints; the bundled dashboard is the reference implementation. See
+[live-contract.md](docs/live-contract.md).

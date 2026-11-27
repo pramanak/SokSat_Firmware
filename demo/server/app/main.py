@@ -6,15 +6,18 @@ import asyncio
 import contextlib
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .live import LivePipeline, Settings, Subscriber
 from .sessions import SessionNameError, SessionNotFound, SessionStore
 
+WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 COMMAND_PREFIXES = ("PRED:", "BEACON:", "TIME:", "CAL:", "SCALE:", "COLLAR:")
 
 
@@ -74,11 +77,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Soksat Human Demo API",
-        version="0.2.0",
+        version="0.3.0",
         description=(
             "DATA-03: TCP ingestion from the collar bridge, a flat live "
             "snapshot, a WebSocket telemetry stream, external activity "
-            "results, command passthrough and JSONL recording access."
+            "results, command passthrough, JSONL recording access and the "
+            "live dashboard at /."
         ),
         lifespan=lifespan,
     )
@@ -260,6 +264,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 with contextlib.suppress(asyncio.CancelledError):
                     await sender
             pipeline().unsubscribe(sub_id)
+
+    if WEB_DIR.is_dir():
+        app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
 
     return app
 
