@@ -41,6 +41,8 @@ class LineProtocolTests(unittest.TestCase):
         self.assertTrue(line.startswith("human_demo_temperature,device_id=3076f5f4187a,dev_eui=3076f5fffef4187a "))
         self.assertIn("ambient_c=23.45", line)
         self.assertIn("object_c=36.72", line)
+        self.assertIn("temperature_c=36.72", line)
+        self.assertIn('sensor="mlx90632"', line)
         self.assertIn("ambient_valid=true", line)
         self.assertIn("object_valid=true", line)
         self.assertIn("sequence=42i", line)

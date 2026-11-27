@@ -1,16 +1,48 @@
-"""FastAPI entry point for the Human Demo pipeline (DATA-03 Part A)."""
+"""FastAPI entry point for the Human Demo pipeline (DATA-03)."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from .live import LivePipeline, Settings
+from .live import LivePipeline, Settings, Subscriber
+from .sessions import SessionNameError, SessionNotFound, SessionStore
 
-ALLOWED_COMMANDS = ("PRED:", "BEACON:", "TIME:", "TARE", "CAL:", "SCALE:", "COLLAR:")
+COMMAND_PREFIXES = ("PRED:", "BEACON:", "TIME:", "CAL:", "SCALE:", "COLLAR:")
+
+
+def _valid_command(command: str) -> bool:
+    if command == "TARE":
+        return True
+    return any(
+        command.startswith(prefix) and len(command) > len(prefix)
+        for prefix in COMMAND_PREFIXES
+    )
+
+
+def _query_int(value: str | None) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _query_float(value: str | None, default: float) -> float:
+    if value is None or value == "":
+        return default
+    try:
+        return float(value)
+    except ValueError:
+        return default
 
 
 class ActivityBody(BaseModel):
@@ -28,6 +60,7 @@ class CommandBody(BaseModel):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved = settings or Settings.from_env()
+    sessions = SessionStore(resolved.sessions_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -41,11 +74,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Soksat Human Demo API",
-        version="0.1.0",
+        version="0.2.0",
         description=(
-            "DATA-03 Part A: TCP ingestion from the collar bridge, latest "
-            "telemetry, external activity results and command passthrough. "
-            "The judge UI contract (including any WebSocket) is pending."
+            "DATA-03: TCP ingestion from the collar bridge, a flat live "
+            "snapshot, a WebSocket telemetry stream, external activity "
+            "results, command passthrough and JSONL recording access."
         ),
         lifespan=lifespan,
     )
@@ -60,6 +93,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def pipeline() -> LivePipeline:
         return app.state.pipeline
 
+    def active_session():
+        session = pipeline().session
+        return session.path if session is not None else None
+
     @app.get("/api/health")
     def health() -> dict:
         return {"status": "ok", "service": "human-demo-api"}
@@ -67,6 +104,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/status")
     def status() -> dict:
         return pipeline().status()
+
+    @app.get("/api/live")
+    def live() -> dict:
+        return pipeline().live()
 
     @app.post("/api/activity")
     def post_activity(body: ActivityBody) -> dict:
@@ -86,12 +127,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/command")
     async def post_command(body: CommandBody) -> dict:
         command = body.command.strip()
-        if not command.startswith(ALLOWED_COMMANDS):
+        if not _valid_command(command):
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "command must start with PRED:, BEACON:, TIME:, TARE, "
-                    "CAL:, SCALE: or COLLAR:"
+                    "command must be TARE or start with PRED:, BEACON:, TIME:, "
+                    "CAL:, SCALE: or COLLAR: and include an argument"
                 ),
             )
         try:
@@ -99,6 +140,126 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"sent": command}
+
+    # -- recordings ----------------------------------------------------
+    @app.get("/api/sessions")
+    def list_sessions() -> dict:
+        return {
+            "directory": str(resolved.sessions_dir) if resolved.sessions_dir else None,
+            "sessions": sessions.list(active_session()),
+        }
+
+    @app.get("/api/sessions/{name}")
+    def get_session(name: str) -> dict:
+        try:
+            return sessions.get(name, active_session())
+        except SessionNameError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SessionNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/sessions/{name}/records")
+    def session_records(name: str, kind: str | None = None, offset: int = 0,
+                        limit: int = 1000) -> dict:
+        try:
+            return sessions.records(name, kind=kind, offset=offset, limit=limit)
+        except SessionNameError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SessionNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/sessions/{name}/download")
+    def download_session(name: str) -> FileResponse:
+        try:
+            path = sessions.download(name)
+        except SessionNameError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SessionNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return FileResponse(path, media_type="application/x-ndjson",
+                            filename=path.name)
+
+    # -- live stream ---------------------------------------------------
+    async def send_events(websocket: WebSocket, sub: Subscriber,
+                          status_interval: float) -> None:
+        while True:
+            try:
+                if status_interval > 0:
+                    event = await asyncio.wait_for(
+                        sub.queue.get(), timeout=status_interval
+                    )
+                else:
+                    event = await sub.queue.get()
+            except asyncio.TimeoutError:
+                await websocket.send_json(
+                    {"v": 1, "type": "status", "ts": time.time(),
+                     "status": pipeline().live()}
+                )
+                continue
+            await websocket.send_json(event)
+
+    @app.websocket("/ws/live")
+    async def live_stream(websocket: WebSocket) -> None:
+        await websocket.accept()
+        params = websocket.query_params
+        kinds = [item.strip() for item in params.get("kinds", "").split(",") if item.strip()]
+        since = _query_int(params.get("since"))
+        replay = _query_int(params.get("replay"))
+        status_interval = max(0.0, min(60.0, _query_float(
+            params.get("status_interval"), 0.0
+        )))
+        sub_id, sub, backfill = pipeline().subscribe(
+            kinds or None, since=since, replay=replay
+        )
+        sender: asyncio.Task | None = None
+        try:
+            await websocket.send_json(
+                {
+                    "v": 1,
+                    "type": "hello",
+                    "ts": time.time(),
+                    "service": "human-demo-api",
+                    "contract": "1.0",
+                    "status": pipeline().live(),
+                    "history": {
+                        "from": backfill[0]["id"] if backfill else None,
+                        "to": backfill[-1]["id"] if backfill else None,
+                        "count": len(backfill),
+                    },
+                }
+            )
+            for event in backfill:
+                await websocket.send_json(event)
+            sender = asyncio.create_task(send_events(websocket, sub, status_interval))
+            while True:
+                message = await websocket.receive_json()
+                if not isinstance(message, dict):
+                    continue
+                message_type = message.get("type")
+                if message_type == "ping":
+                    await websocket.send_json(
+                        {"v": 1, "type": "pong", "ts": time.time()}
+                    )
+                elif message_type == "subscribe":
+                    new_kinds = message.get("kinds")
+                    pipeline().update_subscription(
+                        sub_id,
+                        [str(item) for item in new_kinds
+                         if isinstance(item, str) and item]
+                        if isinstance(new_kinds, list)
+                        else None,
+                    )
+        except WebSocketDisconnect:
+            pass
+        except (TypeError, ValueError):
+            with contextlib.suppress(Exception):
+                await websocket.close(code=1003)
+        finally:
+            if sender is not None:
+                sender.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await sender
+            pipeline().unsubscribe(sub_id)
 
     return app
 

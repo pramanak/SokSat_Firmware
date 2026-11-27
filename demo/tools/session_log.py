@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +20,7 @@ class SessionLogger:
         self.peer = peer
         self.path: Path | None = None
         self._file = None
+        self._lock = threading.Lock()
 
     @property
     def enabled(self) -> bool:
@@ -38,8 +40,9 @@ class SessionLogger:
         if self._file is None:
             return
         record = {"received_at": time.time(), "frame": frame_to_dict(frame)}
-        self._file.write(json.dumps(record, separators=(",", ":")) + "\n")
-        self._file.flush()
+        with self._lock:
+            self._file.write(json.dumps(record, separators=(",", ":")) + "\n")
+            self._file.flush()
 
     def write_activity(self, activity: dict, device_id: str | None = None) -> None:
         if self._file is None:
@@ -50,14 +53,16 @@ class SessionLogger:
             "device_id": device_id,
             "activity": activity,
         }
-        self._file.write(json.dumps(record, separators=(",", ":")) + "\n")
-        self._file.flush()
+        with self._lock:
+            self._file.write(json.dumps(record, separators=(",", ":")) + "\n")
+            self._file.flush()
 
     def close(self) -> None:
-        if self._file is not None:
-            self._file.flush()
-            self._file.close()
-            self._file = None
+        with self._lock:
+            if self._file is not None:
+                self._file.flush()
+                self._file.close()
+                self._file = None
 
     def status(self) -> dict:
         return {

@@ -17,7 +17,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 if str(TOOLS) not in sys.path:
@@ -39,6 +39,37 @@ ACTIVITY_LABELS = (
     "uncertain",
 )
 
+DEFAULT_ACTIVITY_CLASSES = ("standing", "walking", "running")
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        log.warning("invalid %s=%r, using %d", name, raw, default)
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        log.warning("invalid %s=%r, using %s", name, raw, default)
+        return default
+
+
+@dataclass
+class Subscriber:
+    queue: asyncio.Queue
+    kinds: set[str] | None = None
+    dropped: int = 0
+
 
 @dataclass
 class Settings:
@@ -52,24 +83,35 @@ class Settings:
     cors_origins: str = "*"
     weight_window_s: float = 5.0
     devices_path: Path | None = None
+    stale_after_s: float = 10.0
+    history_events: int = 1000
+    activity_classes: tuple[str, ...] = DEFAULT_ACTIVITY_CLASSES
 
     @classmethod
     def from_env(cls) -> "Settings":
         sessions = os.environ.get("HUMAN_DEMO_SESSIONS_DIR", "").strip()
+        classes = os.environ.get("HUMAN_DEMO_ACTIVITY_CLASSES", "").strip()
         return cls(
             tcp_host=os.environ.get("HUMAN_DEMO_TCP_HOST", "0.0.0.0").strip(),
-            tcp_port=int(os.environ.get("HUMAN_DEMO_TCP_PORT", "9000")),
+            tcp_port=_env_int("HUMAN_DEMO_TCP_PORT", 9000),
             sessions_dir=Path(sessions) if sessions else None,
             influx_url=os.environ.get("INFLUX_URL", "").strip(),
             influx_token=os.environ.get("INFLUX_TOKEN", "").strip(),
             influx_org=os.environ.get("INFLUX_ORG", "human-demo").strip(),
             influx_bucket=os.environ.get("INFLUX_BUCKET", "human-demo").strip(),
             cors_origins=os.environ.get("HUMAN_DEMO_CORS_ORIGINS", "*").strip(),
-            weight_window_s=float(os.environ.get("HUMAN_DEMO_WEIGHT_WINDOW_S", "5")),
+            weight_window_s=_env_float("HUMAN_DEMO_WEIGHT_WINDOW_S", 5.0),
             devices_path=(
                 Path(os.environ["HUMAN_DEMO_DEVICES"])
                 if os.environ.get("HUMAN_DEMO_DEVICES", "").strip()
                 else None
+            ),
+            stale_after_s=_env_float("HUMAN_DEMO_STALE_AFTER_S", 10.0),
+            history_events=max(1, _env_int("HUMAN_DEMO_HISTORY_EVENTS", 1000)),
+            activity_classes=(
+                tuple(item.strip() for item in classes.split(",") if item.strip())
+                if classes
+                else DEFAULT_ACTIVITY_CLASSES
             ),
         )
 
@@ -122,6 +164,16 @@ class LivePipeline:
         self.parser = FrameStream()
         self._recent: deque[float] = deque(maxlen=256)
         self._lock = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._event_id = 0
+        self._history: deque[dict] = deque(maxlen=self.settings.history_events)
+        self._subscribers: dict[int, Subscriber] = {}
+        self._next_subscriber = 0
+        self._ws_dropped = 0
+        self.bridge_connections = 0
+        self.takeovers = 0
+        self.stream_mono: dict[str, float] = {}
+        self.stream_time: dict[str, float] = {}
 
     @staticmethod
     def _load_registry(path: Path | None) -> dict[str, dict]:
@@ -157,6 +209,7 @@ class LivePipeline:
 
     # -- lifecycle -----------------------------------------------------
     async def start(self) -> None:
+        self._loop = asyncio.get_running_loop()
         self.server = await asyncio.start_server(
             self._handle_client, self.settings.tcp_host, self.settings.tcp_port
         )
@@ -187,6 +240,9 @@ class LivePipeline:
             self.session = None
         if self.influx is not None:
             self.influx.close()
+        with self._lock:
+            self._subscribers.clear()
+        self._loop = None
 
     # -- bridge side ---------------------------------------------------
     async def _handle_client(self, reader: asyncio.StreamReader,
@@ -198,7 +254,16 @@ class LivePipeline:
         self.peer = str(writer.get_extra_info("peername"))
         with self._lock:
             self.state = "connected"
+            self.bridge_connections += 1
+            if previous is not None:
+                self.takeovers += 1
         log.info("bridge connected from %s", self.peer)
+        if previous is not None:
+            log.info("new bridge connection replaced the previous one")
+        self._broadcast_event(
+            "link",
+            {"state": "connected", "peer": self.peer, "device_id": self.device_id},
+        )
 
         session = SessionLogger(self.sessions_dir, self.peer)
         session.open()
@@ -212,7 +277,7 @@ class LivePipeline:
                 data = await reader.read(4096)
                 if not data:
                     break
-                for raw, frame in parser.feed_raw(data):
+                for raw, frame in self._feed(parser, data):
                     self._handle_frame(raw, frame)
         except asyncio.CancelledError:
             raise
@@ -220,24 +285,43 @@ class LivePipeline:
             log.warning("bridge client error: %s", exc)
         finally:
             session.close()
+            is_current = self.writer is writer
             if self.session is session:
                 self.session = None
-            if self.writer is writer:
+            if is_current:
                 self.writer = None
+            peer = self.peer
             with self._lock:
-                self.state = "disconnected"
-                self.peer = None
+                if is_current:
+                    self.state = "disconnected"
+                    self.peer = None
             writer.close()
             try:
                 await writer.wait_closed()
             except Exception:
                 pass
+            if is_current:
+                self._broadcast_event(
+                    "link", {"state": "disconnected", "peer": peer,
+                             "device_id": self.device_id}
+                )
             log.info("bridge disconnected")
+
+    def _feed(self, parser: FrameStream, data: bytes) -> list[tuple[bytes, Frame]]:
+        """Feed bytes and accumulate parser error counters across clients."""
+
+        before_crc = parser.crc_errors
+        before_malformed = parser.malformed
+        frames = parser.feed_raw(data)
+        with self._lock:
+            self.crc_errors += parser.crc_errors - before_crc
+            self.malformed += parser.malformed - before_malformed
+        return frames
 
     def feed_bytes(self, data: bytes) -> None:
         """Feed raw frame bytes directly (tests, replay tooling)."""
 
-        for raw, frame in self.parser.feed_raw(data):
+        for raw, frame in self._feed(self.parser, data):
             self._handle_frame(raw, frame)
 
     def _handle_frame(self, raw: bytes, frame: Frame) -> None:
@@ -264,6 +348,8 @@ class LivePipeline:
             device["counts"][kind] = device["counts"].get(kind, 0) + 1
             device["latest"][kind] = latest
             self.last_frame_mono = now
+            self.stream_mono[kind] = now
+            self.stream_time[kind] = time.time()
             self._recent.append(now)
             while self._recent and now - self._recent[0] > 2.0:
                 self._recent.popleft()
@@ -272,6 +358,17 @@ class LivePipeline:
             self.influx.write_frame(frame)
         if self.session is not None:
             self.session.write(frame)
+
+        self._broadcast_event(
+            "frame",
+            {
+                "kind": kind,
+                "device_id": header.device_id,
+                "dev_eui": header.dev_eui,
+                "received_at": self.stream_time[kind],
+                "frame": latest,
+            },
+        )
 
     # -- external activity ---------------------------------------------
     def set_activity(self, label: str, confidence: float,
@@ -303,6 +400,7 @@ class LivePipeline:
             self.influx.write_activity(activity, device_id=device)
         if self.session is not None:
             self.session.write_activity(activity, device_id=device)
+        self._broadcast_event("activity", {"activity": dict(activity)})
         return dict(activity)
 
     # -- commands ------------------------------------------------------
@@ -337,54 +435,276 @@ class LivePipeline:
             "collar_ts": collar_ts,
         }
 
+    def _devices_snapshot(self) -> dict:
+        devices = {}
+        for dev_eui, info in self.devices.items():
+            entry = {
+                "device_id": info["device_id"],
+                "counts": dict(info["counts"]),
+                "latest": {kind: latest for kind, latest in info["latest"].items()},
+            }
+            entry.update(self.registry.get(dev_eui, {}))
+            devices[dev_eui] = entry
+        return devices
+
+    def _age_seconds(self) -> float | None:
+        if self.last_frame_mono is None:
+            return None
+        return round(time.monotonic() - self.last_frame_mono, 3)
+
+    def _freshness(self) -> dict:
+        age = self._age_seconds()
+        streams = {
+            kind: round(time.monotonic() - mono, 3)
+            for kind, mono in self.stream_mono.items()
+        }
+        return {
+            "last_frame_age_s": age,
+            "stale": age is None or age > self.settings.stale_after_s,
+            "stale_after_s": self.settings.stale_after_s,
+            "streams": streams,
+        }
+
+    def _link_snapshot(self) -> dict:
+        age = self._age_seconds()
+        return {
+            "state": self.state,
+            "peer": self.peer,
+            "device_id": self.device_id,
+            "dev_eui": self.dev_eui,
+            "frames": self.frames,
+            "bytes": self.bytes,
+            "crc_errors": self.crc_errors,
+            "malformed": self.malformed,
+            "counts": dict(self.counts),
+            "seq": dict(self.seq),
+            "gaps": dict(self.gaps),
+            "last_frame_age_ms": None if age is None else int(age * 1000),
+            "stale": age is None or age > self.settings.stale_after_s,
+            "rate_hz": round(len(self._recent) / 2.0, 2),
+            "bridge_connections": self.bridge_connections,
+            "takeovers": self.takeovers,
+        }
+
+    def _activity_snapshot(self) -> dict:
+        activity = dict(self.activity)
+        incoming = dict(activity.get("probs") or {})
+        classes = list(self.settings.activity_classes)
+        probs = {name: float(incoming.get(name, 0.0)) for name in classes}
+        for name, value in incoming.items():
+            if name not in probs:
+                probs[name] = value
+        activity["classes"] = classes
+        activity["probs"] = probs
+        return activity
+
+    def _telemetry_live(self) -> dict:
+        temperature = self.latest.get("temperature") or {}
+        imu = self.latest.get("imu") or {}
+        weight = self.latest.get("weight") or {}
+        status_frame = self.latest.get("status") or {}
+        rows = imu.get("rows") or []
+        last = rows[-1] if rows else {}
+        pairing = self._weight_pairing()
+        error_code = status_frame.get("error_code")
+        imu_ok = None if error_code is None else not bool(error_code & 0x01)
+        temperature_valid = temperature.get("temperature_c") is not None
+        return {
+            "temperature": {
+                "c": temperature.get("temperature_c"),
+                "sensor": temperature.get("sensor", "none"),
+                "valid": temperature_valid,
+                "updated_at": self.stream_time.get("temperature"),
+            },
+            "motion": {
+                "ax_ms2": last.get("ax_ms2"),
+                "ay_ms2": last.get("ay_ms2"),
+                "az_ms2": last.get("az_ms2"),
+                "gx_dps": last.get("gx_dps"),
+                "gy_dps": last.get("gy_dps"),
+                "gz_dps": last.get("gz_dps"),
+                "row_tick_ms": imu.get("tick_ms"),
+                "rows": imu.get("row_count", 0),
+                "updated_at": self.stream_time.get("imu"),
+            },
+            "weight": {
+                "weight_kg": weight.get("weight_kg"),
+                "weight_g": weight.get("weight_g"),
+                "stable": weight.get("stable"),
+                "calibrated": weight.get("calibrated"),
+                "paired": pairing.get("paired"),
+                "updated_at": self.stream_time.get("weight"),
+            },
+            "battery": {
+                "mv": status_frame.get("battery_mv"),
+                "valid": status_frame.get("battery_valid"),
+            },
+            "sensors": {
+                "imu": imu_ok,
+                "ntc": temperature_valid if temperature else None,
+            },
+            "weight_pairing": pairing,
+        }
+
+    def live(self) -> dict:
+        """Flat, UI-ready snapshot used by ``GET /api/live`` and the WS hello."""
+
+        with self._lock:
+            payload = {
+                "v": 1,
+                "service": "human-demo-api",
+                "contract": "1.0",
+                "server_time": time.time(),
+                "connected": self.state == "connected",
+                "link": self._link_snapshot(),
+                "freshness": self._freshness(),
+                "activity": self._activity_snapshot(),
+                **self._telemetry_live(),
+                "devices": self._devices_snapshot(),
+                "history": {"count": len(self._history), "last_id": self._event_id},
+                "ws": {"clients": len(self._subscribers), "dropped": self._ws_dropped},
+            }
+        return payload
+
     def status(self) -> dict:
         with self._lock:
-            age = (
-                None
-                if self.last_frame_mono is None
-                else int((time.monotonic() - self.last_frame_mono) * 1000)
-            )
-            link = {
-                "state": self.state,
-                "peer": self.peer,
-                "device_id": self.device_id,
-                "dev_eui": self.dev_eui,
-                "frames": self.frames,
-                "bytes": self.bytes,
-                "crc_errors": self.crc_errors,
-                "malformed": self.malformed,
-                "counts": dict(self.counts),
-                "seq": dict(self.seq),
-                "gaps": dict(self.gaps),
-                "last_frame_age_ms": age,
-                "rate_hz": round(len(self._recent) / 2.0, 2),
-            }
+            link = self._link_snapshot()
+            freshness = self._freshness()
             telemetry = dict(self.latest)
             pairing = self._weight_pairing()
-            devices = {}
-            for dev_eui, info in self.devices.items():
-                entry = {
-                    "device_id": info["device_id"],
-                    "counts": dict(info["counts"]),
-                    "latest": {
-                        kind: latest for kind, latest in info["latest"].items()
-                    },
-                }
-                entry.update(self.registry.get(dev_eui, {}))
-                devices[dev_eui] = entry
-            activity = dict(self.activity)
+            devices = self._devices_snapshot()
+            activity = self._activity_snapshot()
             session_file = self.session.path if self.session is not None else None
+            ws = {
+                "clients": len(self._subscribers),
+                "dropped": self._ws_dropped,
+            }
+            history = {"count": len(self._history), "last_id": self._event_id}
 
         return {
             "service": "human-demo-api",
-            "contract": "draft; UI schema pending",
+            "contract": "1.0",
             "link": link,
+            "freshness": freshness,
             "devices": devices,
             "telemetry": telemetry,
             "weight_pairing": pairing,
             "activity": activity,
+            "ws": ws,
+            "history": history,
             "storage": {
                 "influx": self.influx.status() if self.influx is not None else {"enabled": False},
                 "session_file": str(session_file) if session_file else None,
             },
         }
+
+    # -- live event bus ------------------------------------------------
+    def _broadcast_event(self, event_type: str, payload: dict) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+
+        def deliver() -> None:
+            with self._lock:
+                self._event_id += 1
+                event = {
+                    "v": 1,
+                    "id": self._event_id,
+                    "type": event_type,
+                    "ts": time.time(),
+                }
+                event.update(payload)
+                self._history.append(event)
+                subscribers = list(self._subscribers.values())
+            for sub in subscribers:
+                if (
+                    sub.kinds is not None
+                    and event_type == "frame"
+                    and event.get("kind") not in sub.kinds
+                ):
+                    continue
+                self._enqueue(sub, event)
+
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            deliver()
+        else:
+            loop.call_soon_threadsafe(deliver)
+
+    def _enqueue(self, sub: Subscriber, event: dict) -> None:
+        try:
+            sub.queue.put_nowait(event)
+            return
+        except asyncio.QueueFull:
+            pass
+        try:
+            sub.queue.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+        sub.dropped += 1
+        with self._lock:
+            self._ws_dropped += 1
+        try:
+            sub.queue.put_nowait(
+                {"v": 1, "type": "drop", "ts": time.time(), "dropped": sub.dropped}
+            )
+        except asyncio.QueueFull:
+            pass
+        try:
+            sub.queue.put_nowait(event)
+        except asyncio.QueueFull:
+            pass
+
+    def subscribe(self, kinds: Iterable[str] | None = None, since: int | None = None,
+                  replay: int | None = None) -> tuple[int, Subscriber, list[dict]]:
+        with self._lock:
+            self._next_subscriber += 1
+            sub_id = self._next_subscriber
+            sub = Subscriber(
+                asyncio.Queue(maxsize=256),
+                kinds=set(kinds) if kinds else None,
+            )
+            self._subscribers[sub_id] = sub
+            history = list(self._history)
+
+        backfill: list[dict] = []
+        if since is not None or replay is not None:
+            if replay is not None:
+                replay = max(0, replay)
+            selected: list[dict] = []
+            for event in history:
+                if since is not None and event["id"] <= since:
+                    continue
+                if (
+                    sub.kinds is not None
+                    and event["type"] == "frame"
+                    and event.get("kind") not in sub.kinds
+                ):
+                    continue
+                selected.append(event)
+            if replay is not None and replay > 0:
+                selected = selected[-replay:]
+            backfill = selected
+        return sub_id, sub, backfill
+
+    def unsubscribe(self, sub_id: int) -> None:
+        with self._lock:
+            self._subscribers.pop(sub_id, None)
+
+    def update_subscription(self, sub_id: int, kinds: Iterable[str] | None) -> None:
+        with self._lock:
+            sub = self._subscribers.get(sub_id)
+            if sub is not None:
+                sub.kinds = set(kinds) if kinds else None
+
+    def ws_status(self) -> dict:
+        with self._lock:
+            return {
+                "clients": len(self._subscribers),
+                "dropped": self._ws_dropped,
+                "history": len(self._history),
+                "last_id": self._event_id,
+            }

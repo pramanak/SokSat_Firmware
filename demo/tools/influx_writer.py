@@ -88,10 +88,13 @@ def frame_to_lines(frame: Frame) -> list[str]:
         return lines
 
     if isinstance(frame, TemperatureFrame):
+        temperature_c = frame.temperature_c
         fields = {
             **common,
             "ambient_c": frame.ambient_c,
             "object_c": frame.object_c,
+            "temperature_c": temperature_c if temperature_c is not None else 0.0,
+            "sensor": frame.sensor,
             "ambient_valid": frame.ambient_valid,
             "object_valid": frame.object_valid,
             "overflow": frame.overflow,

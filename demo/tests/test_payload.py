@@ -91,6 +91,21 @@ class TemperatureTests(unittest.TestCase):
         self.assertTrue(frame.ambient_valid)
         self.assertTrue(frame.object_valid)
         self.assertFalse(frame.overflow)
+        self.assertEqual(frame.sensor, "mlx90632")
+        self.assertAlmostEqual(frame.temperature_c, 36.72, places=2)
+        self.assertAlmostEqual(frame.as_dict()["temperature_c"], 36.72, places=2)
+
+    def test_ntc_normalization(self) -> None:
+        encoded = payload.encode_temperature(
+            "30:76:F5:F4:18:7A", 43, 1795341600000, 200000, 23.45, None
+        )
+        frame = payload.decode_frame(encoded)
+        self.assertIsInstance(frame, payload.TemperatureFrame)
+        self.assertTrue(frame.ambient_valid)
+        self.assertFalse(frame.object_valid)
+        self.assertEqual(frame.sensor, "ntc")
+        self.assertAlmostEqual(frame.temperature_c, 23.45, places=2)
+        self.assertEqual(frame.as_dict()["sensor"], "ntc")
 
     def test_round_trip(self) -> None:
         frame = payload.decode_frame(golden(TEMPERATURE_HEX))
@@ -178,6 +193,7 @@ class WeightTests(unittest.TestCase):
         self.assertTrue(frame.stable)
         self.assertTrue(frame.calibrated)
         self.assertFalse(frame.overload)
+        self.assertAlmostEqual(frame.as_dict()["weight_kg"], 48.75, places=3)
         self.assertTrue(frame.header.time_valid)
         self.assertTrue(frame.header.data_valid)
 
@@ -258,6 +274,12 @@ class ImuTests(unittest.TestCase):
         self.assertTrue(frame.header.partial_batch)
         self.assertEqual(len(frame.rows), 1)
 
+    def test_derived_units(self) -> None:
+        row = payload.decode_frame(golden(IMU_HEX)).rows[0]
+        data = row.as_dict()
+        self.assertAlmostEqual(data["az_ms2"], row.az_g * 9.80665, places=5)
+        self.assertAlmostEqual(data["ax_ms2"], 0.0, places=5)
+
 
 class ErrorTests(unittest.TestCase):
     def test_bad_crc(self) -> None:
@@ -300,6 +322,25 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(len(frames), 2)
         self.assertIsInstance(frames[0], payload.TemperatureFrame)
         self.assertIsInstance(frames[1], payload.StatusFrame)
+
+    def test_crc_error_is_counted_once(self) -> None:
+        bad = bytearray(golden(TEMPERATURE_HEX))
+        bad[-1] ^= 0xFF
+        stream = payload.FrameStream()
+        frames = stream.feed_raw(bytes(bad) + golden(STATUS_HEX))
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(stream.crc_errors, 1)
+        self.assertEqual(stream.malformed, 0)
+        self.assertIn("bad crc", stream.last_error or "")
+
+    def test_malformed_frame_is_counted(self) -> None:
+        bad = bytearray(golden(TEMPERATURE_HEX))
+        bad[1] = 0x02
+        stream = payload.FrameStream()
+        frames = stream.feed_raw(bytes(bad) + golden(TEMPERATURE_HEX))
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(stream.malformed, 1)
+        self.assertEqual(stream.crc_errors, 0)
 
     def test_decode_stream(self) -> None:
         frames = payload.decode_stream(golden(TEMPERATURE_HEX) + golden(STATUS_HEX))

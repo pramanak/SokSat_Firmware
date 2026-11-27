@@ -25,7 +25,7 @@ class DeploymentTests(unittest.TestCase):
 
     def test_services_and_images(self) -> None:
         self.assertIn("image: influxdb:2.7", COMPOSE)
-        self.assertIn("image: human-demo-api:0.1.0", COMPOSE)
+        self.assertIn("image: human-demo-api:0.2.0", COMPOSE)
         self.assertIn("docker/api.Dockerfile", COMPOSE)
         self.assertIn("condition: service_healthy", COMPOSE)
         self.assertNotIn("human-demo-ingest", COMPOSE)
