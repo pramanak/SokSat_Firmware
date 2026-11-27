@@ -20,7 +20,17 @@ $status = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/status" -TimeoutSec 
 Write-Host ($status | ConvertTo-Json -Depth 6)
 
 Write-Host ""
-Write-Host "2) InfluxDB point counts"
+Write-Host "2) API live snapshot"
+$live = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/live" -TimeoutSec 3
+Write-Host ($live | ConvertTo-Json -Depth 6)
+
+Write-Host ""
+Write-Host "3) recordings"
+$sessions = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/sessions" -TimeoutSec 3
+Write-Host ($sessions | ConvertTo-Json -Depth 6)
+
+Write-Host ""
+Write-Host "4) InfluxDB point counts"
 $headers = @{
     Authorization = "Token $token"
     "Content-Type" = "application/vnd.flux"
@@ -31,11 +41,11 @@ $csv = Invoke-RestMethod -Uri "http://127.0.0.1:$influxPort/api/v2/query?org=$or
 Write-Host $csv
 
 Write-Host ""
-Write-Host "3) session files"
+Write-Host "5) session files"
 docker @compose exec -T api ls -l /data/sessions
 
 Write-Host ""
-Write-Host "4) isolation"
+Write-Host "6) isolation"
 docker network ls --filter name=human-demo-net
 docker volume ls --filter name=human-demo-
 

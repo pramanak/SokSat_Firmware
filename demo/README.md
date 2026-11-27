@@ -1,7 +1,7 @@
 # Soksat Human Demo
 
-ESP32 collar + MPU6050/MLX90632, plus an ESP32 weight station + HX711, over
-BLE → host bridge → Docker API → InfluxDB + JSONL sessions.
+ESP32-S3-Zero collar + MPU6050/NTC 10k, plus an ESP32 weight station + HX711,
+over BLE → host bridge → Docker API → InfluxDB + JSONL sessions.
 
 The demo runs on a **dedicated Docker environment** and never touches the
 cattle production stack. The host bridge is native because Docker cannot reach
@@ -12,7 +12,7 @@ the Bluetooth adapter.
 ```bash
 git clone https://github.com/pramanak/Collar_Firmware_Human_Demo.git
 cd Collar_Firmware_Human_Demo
-git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline    # while the PRs are open
+git checkout Dev
 
 ./demo/scripts/install-demo.sh
 ./demo/scripts/doctor.sh
@@ -26,7 +26,7 @@ Windows:
 ```powershell
 git clone https://github.com/pramanak/Collar_Firmware_Human_Demo.git
 cd Collar_Firmware_Human_Demo
-git checkout DATA-03--Integrate-Human-Demo-Data-Pipeline
+git checkout Dev
 
 .\demo\scripts\install-demo.ps1
 .\demo\scripts\doctor.ps1
@@ -45,9 +45,7 @@ No collar? Replay the committed capture:
 
 | Situation | Use |
 |---|---|
-| The three PRs are merged | `Dev` or tag `demo-v1.0.0` |
-| The PRs are still open | `DATA-03--Integrate-Human-Demo-Data-Pipeline` (contains COM-01/02, DATA-01, DATA-03) |
-| Only the payload or link layer | `COM-01--...` / `COM-02--...` / `DATA-01--...` |
+| Current demo | `Dev` or tag `demo-v1.0.0` |
 
 The repository is **private**; authenticate with `gh auth login`, a Personal
 Access Token, or an SSH key. See the deployment runbook.
@@ -59,7 +57,8 @@ Access Token, or an SSH key. See the deployment runbook.
 | [data-pipeline.md](docs/data-pipeline.md) | End-to-end acquisition → communication → preprocessing → storage → monitoring → security |
 | [deploy-from-github.md](docs/deploy-from-github.md) | Fresh Ubuntu/Windows machine, auth, offline images, demo-day checklist |
 | [demo-vm.md](docs/demo-vm.md) | Docker environment, ports, volumes, isolation, backup/rollback |
-| [pipeline-notes.md](docs/pipeline-notes.md) | Live API (health/status/activity/command); UI contract pending |
+| [pipeline-notes.md](docs/pipeline-notes.md) | Live API, WebSocket stream, activity and command endpoints |
+| [live-contract.md](docs/live-contract.md) | WebSocket/JSON contract and session recording API |
 | [communication.md](docs/communication.md) | BLE choice, bridge topology, status/reconnect |
 | [telemetry-payload.md](docs/telemetry-payload.md) | COM-01 frame contract |
 
@@ -69,11 +68,12 @@ Access Token, or an SSH key. See the deployment runbook.
 demo/
 ├── docs/                  payload, communication, Docker, deployment
 ├── docker/                ingest Dockerfile
-├── src/                   ESP32 firmware (PlatformIO)
-├── lib/mlx90632/          MLX90632 driver + Arduino Wire shim
+├── src/                   ESP32-S3 firmware (PlatformIO)
+├── src/ntc_sensor.*       NTC thermistor driver
 ├── server/app/payload.py  frame codec
-├── server/app/live.py     TCP pipeline + live state
+├── server/app/live.py     TCP pipeline, live state, WebSocket event bus
 ├── server/app/main.py     FastAPI endpoints
+├── server/app/sessions.py JSONL recording index
 ├── tools/                 bridge.py, receiver.py, Influx/session writers
 ├── scripts/               install, doctor, verify, backup, reset, bridge
 ├── tests/                 codec, communication, storage, deployment tests
@@ -86,15 +86,16 @@ STM32 collar firmware and is not used by the demo.
 
 ## Build and identity
 
-The first PlatformIO env is the ESP32-C3 Super Mini used by the demo:
+The default PlatformIO env is the **ESP32-S3-Zero** used by the demo:
 
 ```bash
 pio run -t upload
 pio device monitor
 ```
 
-The classic ESP32 board is still available as `-e esp32dev`. C3 pins: I2C
-**SDA GPIO4 / SCL GPIO5**, LED **GPIO8 active-low** (`demo/src/board.h`).
+The Zero has no USB-UART bridge: hold **BOOT** (GPIO0) while plugging in the
+USB-C cable for the first flash. Pins (`demo/src/board.h`): I2C **SDA GPIO8 /
+SCL GPIO9**, NTC **GPIO4** (ADC1_CH3), onboard WS2812 **GPIO21**.
 
 The boot log prints the MAC and the derived DevEUI:
 
@@ -117,13 +118,20 @@ python -m unittest discover -s demo/tests
 ```
 
 Covers the frame codec, BLE chunking, bridge/receiver loopback, Influx line
-protocol, JSONL sessions and compose isolation. No collar hardware is needed.
+protocol, JSONL sessions, WebSocket streaming, recording endpoints and compose
+isolation. No collar hardware is needed.
+
+```bash
+cd demo/tests
+python -m unittest discover -s .
+```
 
 ## Status
 
-- COM-01 — telemetry payload (PR #1)
-- COM-02 — wireless communication (PR #2, stacked on #1)
-- DATA-01 — dedicated Docker environment (PR #3, stacked on #2)
-- DATA-03 — live API integration (PR #4, stacked on #3; UI contract pending)
+- COM-01 — telemetry payload
+- COM-02 — wireless communication
+- DATA-01 — dedicated Docker environment
+- DATA-03 — live API, WebSocket stream and JSONL recordings (contract `1.0`)
 
-Merge order is #1 → #2 → #3 → #4, then tag `demo-v1.0.0` for demo day.
+The judge UI can bind to `GET /api/live`, `WS /ws/live` and the session
+endpoints; see [live-contract.md](docs/live-contract.md).
