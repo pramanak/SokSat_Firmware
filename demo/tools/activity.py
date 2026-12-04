@@ -46,6 +46,13 @@ ENTER_STILL = 3
 ENTER_MOTION = 2
 HOLD_S = 6.0
 
+# The MPU6050 has a noticeable zero-rate offset (this unit reads ~11 dps at
+# rest). Learn it from windows that are still by accelerometer, then subtract
+# it before judging stillness, the way the legacy calibration did.
+BIAS_LEARN_ACCEL_STD = 0.06
+BIAS_LEARN_SCATTER_DEG = 2.0
+BIAS_FOLLOW = 0.1
+
 UNKNOWN = "unknown"
 VERDICT_LABEL = {"still": "standing", "walking": "walking", "running": "running"}
 LABELS = ("standing", "walking", "running")
@@ -108,6 +115,8 @@ class ActivityEstimator:
         self.history: deque[str] = deque(maxlen=max(1, SMOOTH_WINDOWS))
         self.metrics: dict = {}
         self.windows = 0
+        self.bias = np.zeros(3, dtype=np.float64)
+        self.bias_ready = False
 
     def reset(self) -> None:
         self.window.clear()
@@ -152,9 +161,16 @@ class ActivityEstimator:
         accel_mag = np.linalg.norm(accel, axis=1)
         gyro_mag = np.linalg.norm(gyro, axis=1)
         accel_std = float(accel_mag.std())
-        gyro_mean = float(gyro_mag.mean())
         gyro_std = float(gyro_mag.std())
         scatter = _scatter(accel)
+        if accel_std < BIAS_LEARN_ACCEL_STD and scatter < BIAS_LEARN_SCATTER_DEG:
+            mean_gyro = gyro.mean(axis=0)
+            if not self.bias_ready:
+                self.bias = mean_gyro
+                self.bias_ready = True
+            else:
+                self.bias += BIAS_FOLLOW * (mean_gyro - self.bias)
+        gyro_mean = float(np.linalg.norm(gyro - self.bias, axis=1).mean())
         dominant, band_energy, autocorr = _periodicity(accel_mag, self.fs)
 
         verdict, strength = self._verdict(
@@ -176,6 +192,7 @@ class ActivityEstimator:
             "accel_std_g": round(accel_std, 4),
             "gyro_mean_dps": round(gyro_mean, 2),
             "gyro_std_dps": round(gyro_std, 2),
+            "gyro_bias_dps": round(float(np.linalg.norm(self.bias)), 2),
             "gravity_scatter_deg": round(scatter, 2),
             "dominant_hz": None if dominant is None else round(dominant, 2),
             "band_energy": round(band_energy, 3),

@@ -60,8 +60,16 @@ accel magnitude over 0.5–5 Hz. Transitions are debounced: 3 windows to enter
 `still`, 2 to enter motion, and a 6 s silence before falling back to `unknown`.
 
 The constants are at the top of `tools/activity.py`; `--verbose` prints
-`accel_std_g`, `gyro_mean_dps`, `gravity_scatter_deg`, `dominant_hz`,
-`band_energy` and `autocorr` for every window.
+`accel_std_g`, `gyro_mean_dps`, `gyro_bias_dps`, `gravity_scatter_deg`,
+`dominant_hz`, `band_energy` and `autocorr` for every window.
+
+### Gyro bias
+
+The MPU6050 has a noticeable zero-rate offset (the demo unit reads ~11 dps at
+rest). Windows that are still by accelerometer (`accel_std < 0.06 g`,
+`scatter < 2°`) learn that offset, which is then subtracted from the gyro
+magnitude before judging stillness — the same idea as the legacy calibration
+file. The learned value is reported as `gyro_bias_dps`.
 
 ## Validation
 
