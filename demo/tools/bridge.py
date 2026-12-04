@@ -71,6 +71,7 @@ class Stats:
     last_error: str | None = None
     seq: dict[str, int] = field(default_factory=dict)
     gaps: dict[str, int] = field(default_factory=dict)
+    reboots: dict[str, int] = field(default_factory=dict)
     dev_eui: str | None = None
     _recent: deque[float] = field(default_factory=lambda: deque(maxlen=256), repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -93,8 +94,12 @@ class Stats:
                 self.dev_eui = dev_eui
             previous = self.seq.get(frame_type)
             if previous is not None:
-                gap = (sequence - previous - 1) % 0x10000
-                self.gaps[frame_type] = self.gaps.get(frame_type, 0) + gap
+                if sequence < previous and previous - sequence < 0x8000:
+                    # The collar restarted, so its 16-bit counter restarted too.
+                    self.reboots[frame_type] = self.reboots.get(frame_type, 0) + 1
+                else:
+                    gap = (sequence - previous - 1) % 0x10000
+                    self.gaps[frame_type] = self.gaps.get(frame_type, 0) + gap
             self.seq[frame_type] = sequence
             self.frames += 1
             self.bytes += size
@@ -143,6 +148,7 @@ class Stats:
                 "rate_hz": round(rate, 2),
                 "seq": dict(self.seq),
                 "gaps": dict(self.gaps),
+                "reboots": dict(self.reboots),
                 "last_error": self.last_error,
             }
 

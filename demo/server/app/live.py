@@ -144,6 +144,7 @@ class LivePipeline:
         self.counts: dict[str, int] = {}
         self.seq: dict[str, int] = {}
         self.gaps: dict[str, int] = {}
+        self.reboots: dict[str, int] = {}
         self.last_frame_mono: float | None = None
         self.latest: dict[str, dict | None] = {
             "imu": None,
@@ -335,8 +336,15 @@ class LivePipeline:
             self.dev_eui = header.dev_eui
             previous = self.seq.get(kind)
             if previous is not None:
-                gap = (header.sequence_number - previous - 1) % 0x10000
-                self.gaps[kind] = self.gaps.get(kind, 0) + gap
+                if (
+                    header.sequence_number < previous
+                    and previous - header.sequence_number < 0x8000
+                ):
+                    # The collar restarted, so its 16-bit counter restarted too.
+                    self.reboots[kind] = self.reboots.get(kind, 0) + 1
+                else:
+                    gap = (header.sequence_number - previous - 1) % 0x10000
+                    self.gaps[kind] = self.gaps.get(kind, 0) + gap
             self.seq[kind] = header.sequence_number
             self.counts[kind] = self.counts.get(kind, 0) + 1
             latest = frame.as_dict()
@@ -479,6 +487,7 @@ class LivePipeline:
             "counts": dict(self.counts),
             "seq": dict(self.seq),
             "gaps": dict(self.gaps),
+            "reboots": dict(self.reboots),
             "last_frame_age_ms": None if age is None else int(age * 1000),
             "stale": age is None or age > self.settings.stale_after_s,
             "rate_hz": round(len(self._recent) / 2.0, 2),

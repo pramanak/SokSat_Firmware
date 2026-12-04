@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import test_payload as golden  # noqa: E402
 from app.live import LivePipeline, Settings  # noqa: E402
+from app.payload import decode_frame, encode_temperature  # noqa: E402
 
 
 class FakeInflux:
@@ -84,6 +85,36 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(status["telemetry"]["status"]["beacon_active"])
         self.assertEqual(len(self.influx.frames), 3)
         self.assertEqual(status["contract"], "1.0")
+
+    @staticmethod
+    def temperature_with_sequence(sequence: int) -> bytes:
+        base = decode_frame(bytes.fromhex(golden.TEMPERATURE_HEX))
+        return encode_temperature(
+            base.header.device_id,
+            sequence,
+            base.header.timestamp,
+            base.header.uptime_ms,
+            base.ambient_c,
+            base.object_c,
+            base.sensor_status,
+            base.header.flags,
+        )
+
+    async def test_sequence_restart_is_a_reboot_not_a_gap(self) -> None:
+        self.pipeline.feed_bytes(bytes.fromhex(golden.TEMPERATURE_HEX))
+        self.pipeline.feed_bytes(self.temperature_with_sequence(1))
+
+        link = self.pipeline.status()["link"]
+        self.assertEqual(link["gaps"].get("temperature", 0), 0)
+        self.assertEqual(link["reboots"], {"temperature": 1})
+
+    async def test_sequence_wrap_is_a_gap_not_a_reboot(self) -> None:
+        self.pipeline.feed_bytes(self.temperature_with_sequence(65534))
+        self.pipeline.feed_bytes(self.temperature_with_sequence(1))
+
+        link = self.pipeline.status()["link"]
+        self.assertEqual(link["gaps"]["temperature"], 2)
+        self.assertEqual(link["reboots"], {})
 
     async def test_weight_frame_is_stored_and_paired(self) -> None:
         self.pipeline.feed_bytes(bytes.fromhex(golden.TEMPERATURE_HEX))

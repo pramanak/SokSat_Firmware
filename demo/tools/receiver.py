@@ -53,6 +53,7 @@ class Stats:
     last_frame_mono: float | None = None
     seq: dict[str, int] = field(default_factory=dict)
     gaps: dict[str, int] = field(default_factory=dict)
+    reboots: dict[str, int] = field(default_factory=dict)
     dev_eui: str | None = None
     counts: dict[str, int] = field(default_factory=dict)
     last: dict[str, dict] = field(default_factory=dict)
@@ -67,8 +68,15 @@ class Stats:
             self.dev_eui = header.dev_eui
             previous = self.seq.get(kind)
             if previous is not None:
-                gap = (header.sequence_number - previous - 1) % 0x10000
-                self.gaps[kind] = self.gaps.get(kind, 0) + gap
+                if (
+                    header.sequence_number < previous
+                    and previous - header.sequence_number < 0x8000
+                ):
+                    # The collar restarted, so its 16-bit counter restarted too.
+                    self.reboots[kind] = self.reboots.get(kind, 0) + 1
+                else:
+                    gap = (header.sequence_number - previous - 1) % 0x10000
+                    self.gaps[kind] = self.gaps.get(kind, 0) + gap
             self.seq[kind] = header.sequence_number
             self.counts[kind] = self.counts.get(kind, 0) + 1
             self.frames += 1
@@ -137,6 +145,7 @@ class Stats:
                 "rate_hz": round(len(self._recent) / 2.0, 2),
                 "seq": dict(self.seq),
                 "gaps": dict(self.gaps),
+                "reboots": dict(self.reboots),
             }
 
 

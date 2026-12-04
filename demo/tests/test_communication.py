@@ -17,7 +17,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import test_payload as golden  # noqa: E402
-from app.payload import BleChunkReassembler, decode_frame  # noqa: E402
+from app.payload import (  # noqa: E402
+    BleChunkReassembler,
+    decode_frame,
+    encode_temperature,
+)
 from bridge import Bridge, ReplayTransport  # noqa: E402
 from receiver import TelemetryReceiver  # noqa: E402
 
@@ -156,6 +160,28 @@ class CommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stats.last["status"]["beacon_active"])
         self.assertGreaterEqual(self.bridge.stats.forwarded, 3)
         self.assertEqual(stats.gaps, {})
+
+    async def test_sequence_restart_is_a_reboot_not_a_gap(self) -> None:
+        base = decode_frame(bytes.fromhex(golden.TEMPERATURE_HEX))
+        await self.push(golden.TEMPERATURE_HEX)
+        await self.wait_until(lambda: self.receiver.stats.frames >= 1)
+
+        rebooted = encode_temperature(
+            base.header.device_id,
+            1,
+            base.header.timestamp,
+            base.header.uptime_ms,
+            base.ambient_c,
+            base.object_c,
+            base.sensor_status,
+            base.header.flags,
+        )
+        await self.push(rebooted.hex())
+        await self.wait_until(lambda: self.receiver.stats.frames >= 2)
+
+        stats = self.receiver.stats
+        self.assertEqual(stats.gaps.get("temperature", 0), 0)
+        self.assertEqual(stats.reboots.get("temperature"), 1)
 
     async def test_frame_without_envelope_is_forwarded(self) -> None:
         # At MTU 247 a whole frame fits one notification and the collar sends it
