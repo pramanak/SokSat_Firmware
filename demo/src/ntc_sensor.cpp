@@ -8,9 +8,9 @@
 namespace {
 
 // Divider: 3V3 -- 10k -- ADC node -- NTC -- GND.
-constexpr uint8_t kFilterSamples = 16;
-constexpr uint8_t kFilterTrim = 3;
-constexpr uint32_t kSampleDelayMs = 2;
+constexpr uint8_t kFilterSamples = 32;
+constexpr uint8_t kFilterTrim = 6;
+constexpr uint32_t kSampleDelayMs = 4;
 constexpr float kSeriesOhm = 10000.0f;
 constexpr float kSupplyMv = 3300.0f;
 

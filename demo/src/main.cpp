@@ -23,6 +23,7 @@ constexpr char kTxUuid[] = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
 constexpr uint32_t kSamplePeriodUs = 40000;  // 25 Hz
 constexpr uint32_t kIdleFlushMs = 1000;
+constexpr uint32_t kNtcPeriodMs = 250;  // 4 Hz; the read itself averages 128 ms
 
 constexpr uint16_t kPredBlinkOnMs = 60;
 constexpr uint16_t kPredBlinkOffMs = 60;
@@ -544,6 +545,7 @@ void serviceLed() {
 
 void ntcTask(void *) {
     uint32_t lastLogMs = 0;
+    uint32_t nextMs = millis();
     for (;;) {
         float celsius = 0.0f;
         const bool ok = ntc.read(celsius);
@@ -561,7 +563,10 @@ void ntcTask(void *) {
                           ntc.lastMillivolts());
         }
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        // Keep a fixed period even though the filtered read takes ~128 ms.
+        nextMs += kNtcPeriodMs;
+        const int32_t remaining = static_cast<int32_t>(nextMs - millis());
+        vTaskDelay(pdMS_TO_TICKS(remaining > 0 ? remaining : 1));
     }
 }
 
