@@ -99,7 +99,7 @@ pio device monitor
 
 The Zero has no USB-UART bridge: hold **BOOT** (GPIO0) while plugging in the
 USB-C cable for the first flash. Pins (`demo/src/board.h`): I2C **SDA GPIO8 /
-SCL GPIO9**, NTC **GPIO4** (ADC1_CH3), onboard WS2812 **GPIO21**.
+SCL GPIO9**, NTC **GPIO1** (ADC1_CH0), onboard WS2812 **GPIO21**.
 
 The boot log prints the MAC and the derived DevEUI:
 

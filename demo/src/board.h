@@ -5,7 +5,7 @@
  *
  *   GPIO8  I2C SDA (MPU6050)
  *   GPIO9  I2C SCL
- *   GPIO4  NTC divider (ADC1_CH3)
+ *   GPIO1  NTC divider (ADC1_CH0)
  *   GPIO21 onboard WS2812 RGB LED
  *
  * Avoid the strapping pins (GPIO0, 3, 45, 46), native USB (GPIO19/20),
@@ -13,5 +13,5 @@
  */
 constexpr int kI2cSdaPin = 8;
 constexpr int kI2cSclPin = 9;
-constexpr int kNtcPin = 4;
+constexpr int kNtcPin = 1;
 constexpr int kLedPin = 21;
