@@ -90,7 +90,7 @@
     if (starting) {
       setText(el.connectionText, "កំពុងភ្ជាប់");
     } else {
-      setText(el.connectionText, ok ? "បានភ្ជាប់" : "ដាច់សាវា");
+      setText(el.connectionText, ok ? "បានភ្ជាប់" : "ដាច់សេវា");
     }
   }
 
