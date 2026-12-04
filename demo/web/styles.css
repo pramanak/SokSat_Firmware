@@ -11,6 +11,8 @@
   --blue-bg: #e8effc;
   --yellow: #9a5b00;
   --yellow-bg: #fef3c7;
+  --red: #b42318;
+  --red-bg: #fee4e2;
   --radius: 14px;
 }
 
@@ -54,7 +56,7 @@ body {
 
 .brand-sub {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
 }
 
@@ -71,7 +73,7 @@ body {
   gap: 8px;
   border-radius: 999px;
   padding: 10px 16px;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -98,6 +100,11 @@ body {
 .pill-yellow {
   background: var(--yellow-bg);
   color: var(--yellow);
+}
+
+.pill-red {
+  background: var(--red-bg);
+  color: var(--red);
 }
 
 .pill-gray {
@@ -144,7 +151,7 @@ body {
 
 .banner-sub {
   padding-left: 26px;
-  font-size: 12px;
+  font-size: 14px;
   opacity: 0.9;
 }
 
@@ -169,7 +176,7 @@ body {
 .card-title {
   margin-bottom: 16px;
   color: #59637a;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
 }
 
@@ -216,7 +223,7 @@ body {
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .activity-legend span {
@@ -281,7 +288,7 @@ body {
 
 .axis-row {
   display: grid;
-  grid-template-columns: 18px 1fr 80px 36px;
+  grid-template-columns: 18px 1fr 80px 44px;
   align-items: center;
   gap: 12px;
   min-height: 34px;
@@ -289,7 +296,7 @@ body {
 
 .axis-label {
   color: #5b6475;
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .spark {
@@ -308,7 +315,7 @@ body {
 
 .axis-unit {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
   text-align: left;
 }
 
@@ -347,14 +354,14 @@ body {
 
 .weight-unit {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 15px;
 }
 
 /* Footer ----------------------------------------------------------- */
 .footer {
   margin-top: 14px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 /* Responsive ------------------------------------------------------- */

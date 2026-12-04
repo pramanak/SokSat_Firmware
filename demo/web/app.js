@@ -83,12 +83,14 @@
   }
 
   function updateConnection() {
-    const ok = state.wsOpen && state.connected;
-    el.connectionPill.className = `pill ${ok ? "pill-green" : "pill-gray"}`;
-    if (!state.wsOpen) {
+    const ok = state.wsOpen && state.connected && !state.stale;
+    const starting = !state.wsOpen && state.lastFrameAt === null;
+    el.connectionPill.className =
+      `pill ${starting ? "pill-gray" : ok ? "pill-green" : "pill-red"}`;
+    if (starting) {
       setText(el.connectionText, "កំពុងភ្ជាប់");
     } else {
-      setText(el.connectionText, state.connected ? "បានភ្ជាប់" : "មិនបានភ្ជាប់");
+      setText(el.connectionText, ok ? "បានភ្ជាប់" : "ដាច់សាវា");
     }
   }
 
@@ -110,6 +112,7 @@
         ? null
         : Math.max(0, (Date.now() - state.lastFrameAt) / 1000);
     state.stale = age === null || age > state.staleAfter;
+    updateConnection();
     el.staleBanner.hidden = !state.stale;
     const text = ageText(age);
     setText(el.lastUpdated, `ធ្វើបច្ចុប្បន្នភាពចុងក្រោយ ${text}`);
