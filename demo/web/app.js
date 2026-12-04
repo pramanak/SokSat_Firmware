@@ -36,7 +36,7 @@
     connected: false,
     wsOpen: false,
     lastFrameAt: null,
-    staleAfter: 10,
+    staleAfter: 2,
     stale: true,
     lastEventId: null,
     ws: null,
@@ -271,7 +271,7 @@
         ? snapshot.weight.weight_kg
         : null;
     state.connected = Boolean(snapshot.connected);
-    state.staleAfter = Number(snapshot.freshness?.stale_after_s ?? 10);
+    state.staleAfter = Number(snapshot.freshness?.stale_after_s ?? 2);
     const age = snapshot.freshness?.last_frame_age_s;
     state.lastFrameAt =
       age === null || age === undefined ? null : Date.now() - Number(age) * 1000;

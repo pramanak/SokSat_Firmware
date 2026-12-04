@@ -47,7 +47,7 @@ services:
       HUMAN_DEMO_TCP_PORT: "9000"
       HUMAN_DEMO_SESSIONS_DIR: /data/sessions
       HUMAN_DEMO_CORS_ORIGINS: "*"
-      HUMAN_DEMO_STALE_AFTER_S: "10"
+      HUMAN_DEMO_STALE_AFTER_S: "2"
       HUMAN_DEMO_HISTORY_EVENTS: "1000"
       HUMAN_DEMO_ACTIVITY_CLASSES: "standing,walking,running"
     volumes:

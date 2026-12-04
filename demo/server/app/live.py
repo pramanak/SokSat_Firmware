@@ -83,7 +83,7 @@ class Settings:
     cors_origins: str = "*"
     weight_window_s: float = 5.0
     devices_path: Path | None = None
-    stale_after_s: float = 10.0
+    stale_after_s: float = 2.0
     history_events: int = 1000
     activity_classes: tuple[str, ...] = DEFAULT_ACTIVITY_CLASSES
 
@@ -106,7 +106,7 @@ class Settings:
                 if os.environ.get("HUMAN_DEMO_DEVICES", "").strip()
                 else None
             ),
-            stale_after_s=_env_float("HUMAN_DEMO_STALE_AFTER_S", 10.0),
+            stale_after_s=_env_float("HUMAN_DEMO_STALE_AFTER_S", 2.0),
             history_events=max(1, _env_int("HUMAN_DEMO_HISTORY_EVENTS", 1000)),
             activity_classes=(
                 tuple(item.strip() for item in classes.split(",") if item.strip())

@@ -42,7 +42,7 @@ smoother updates.
   "freshness": {
     "last_frame_age_s": 0.21,
     "stale": false,
-    "stale_after_s": 10.0,
+    "stale_after_s": 2.0,
     "streams": {"imu": 0.21, "temperature": 2.1, "weight": 0.5, "status": 0.9}
   },
   "activity": {
@@ -95,7 +95,7 @@ smoother updates.
 - `activity.probs` always contains every key in `classes` (missing classes are
   filled with `0.0`).
 - `freshness.stale` becomes true after `stale_after_s` without a frame
-  (`HUMAN_DEMO_STALE_AFTER_S`, default 10 s).
+  (`HUMAN_DEMO_STALE_AFTER_S`, default 2 s).
 
 ## WebSocket — `/ws/live`
 
