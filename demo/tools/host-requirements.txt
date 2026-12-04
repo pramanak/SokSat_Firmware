@@ -1,5 +1,7 @@
 bleak>=0.22
 pyserial>=3.5
+numpy>=1.26
+websockets>=12
 
 # WinRT 4.2.1's _winrt.pyd is blocked by Windows Application Control on the
 # demo host, so keep bleak on the 3.x projection that still loads there.

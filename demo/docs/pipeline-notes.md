@@ -27,6 +27,8 @@ collar ──BLE──▶ bridge.py ──TCP 9000──▶ human-demo-api
 - Output: REST on `8000`, WebSocket on `8000/ws/live`, Swagger at `/docs`.
 - Classification/activity is **not computed here**. The UI or classifier posts
   results to `/api/activity`; the API stores, broadcasts and reports them.
+  `tools/activity.py` is the bundled host-side producer (rule-based, ported
+  from the legacy pipeline); see [activity.md](activity.md).
 
 ## Endpoints
 

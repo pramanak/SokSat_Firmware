@@ -128,7 +128,9 @@ TemperatureReading g_temperature{0.0f, false, 0, 0};
 portMUX_TYPE g_temperatureMux = portMUX_INITIALIZER_UNLOCKED;
 
 uint8_t blinksForLabel(const char *label) {
-    if (!strcasecmp(label, "still")) return 1;
+    // The dashboard predicts standing/walking/running; "still" stays for
+    // compatibility with the legacy estimator labels.
+    if (!strcasecmp(label, "standing") || !strcasecmp(label, "still")) return 1;
     if (!strcasecmp(label, "walking")) return 3;
     if (!strcasecmp(label, "running")) return 4;
     return 5;

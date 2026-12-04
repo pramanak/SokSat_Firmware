@@ -78,8 +78,8 @@ demo/
 ├── server/app/main.py     FastAPI endpoints
 ├── server/app/sessions.py JSONL recording index
 ├── web/                   live dashboard (index.html, styles.css, app.js)
-├── tools/                 bridge.py, receiver.py, Influx/session writers
-├── scripts/               install, doctor, verify, backup, reset, bridge
+├── tools/                 bridge.py, activity.py, receiver.py, Influx/session writers
+├── scripts/               install, doctor, verify, backup, reset, bridge, activity
 ├── tests/                 codec, communication, storage, deployment tests
 ├── docker-compose.yml     human-demo stack
 └── .env.demo              demo-only ports and credentials
@@ -129,6 +129,22 @@ dashboard mount and compose isolation. No collar hardware is needed.
 cd demo/tests
 python -m unittest discover -s .
 ```
+
+## Activity classification
+
+The collar streams raw IMU and the API only stores/broadcasts activity
+results. The host-side estimator in `tools/activity.py` fills that gap: it
+classifies standing / walking / running over a 2 s window and posts to
+`/api/activity`. It is a rule-based port of the legacy `pramanak/test`
+pipeline, so no model training is needed.
+
+```powershell
+.\demo\scripts\activity.ps1 -Led
+```
+
+`-Led` also sends `PRED:<label>` so the collar LED blinks with the prediction.
+Thresholds, metrics and the validation captures are in
+[docs/activity.md](docs/activity.md).
 
 ## Status
 
