@@ -85,9 +85,11 @@ bool NtcSensor::readFilteredMillivolts(float &millivolts) {
 
 bool NtcSensor::read(float &celsius) {
     float mv = 0.0f;
+    last_mv_ = 0.0f;
     if (!readFilteredMillivolts(mv)) {
         return false;
     }
+    last_mv_ = mv;
 
     const float r_ntc = kSeriesOhm * (mv / (kSupplyMv - mv));
     if (!(r_ntc > 0.0f)) {

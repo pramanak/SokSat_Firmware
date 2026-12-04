@@ -681,7 +681,12 @@ class Bridge:
 
     def _handle_chunk(self, link: Link, chunk: bytes) -> None:
         link.stats.note_chunk()
-        if getattr(link.transport, "framing", "ble") == "ble":
+        uses_envelope = (
+            getattr(link.transport, "framing", "ble") == "ble"
+            and chunk
+            and chunk[0] in (BleChunkReassembler.START, BleChunkReassembler.CONTINUE)
+        )
+        if uses_envelope:
             for raw in link.reassembler.feed(chunk):
                 try:
                     frame = decode_frame(raw)
@@ -692,6 +697,9 @@ class Bridge:
                     continue
                 self._forward_frame(link, raw, frame)
         else:
+            # A notification that fits one BLE packet carries the bare frame, as
+            # described in telemetry-payload.md; the envelope only appears when
+            # the collar has to split a frame across packets.
             for raw, frame in link.stream.feed_raw(chunk):
                 self._forward_frame(link, raw, frame)
 

@@ -543,6 +543,7 @@ void serviceLed() {
 }
 
 void ntcTask(void *) {
+    uint32_t lastLogMs = 0;
     for (;;) {
         float celsius = 0.0f;
         const bool ok = ntc.read(celsius);
@@ -554,6 +555,12 @@ void ntcTask(void *) {
         ++g_temperature.version;
         taskEXIT_CRITICAL(&g_temperatureMux);
 
+        if (!ok && (millis() - lastLogMs) >= 5000) {
+            lastLogMs = millis();
+            Serial.printf("NTC read failed: %s mv=%.1f\n", ntc.lastError(),
+                          ntc.lastMillivolts());
+        }
+
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
@@ -562,6 +569,10 @@ void ntcTask(void *) {
 
 void setup() {
     Serial.begin(115200);
+    // The USB CDC waits up to 20 x 100 ms for a host that has the port
+    // enumerated but never reads it, which starves the sample loop when the
+    // collar runs on USB power without a monitor. Never block on the log.
+    Serial.setTxTimeoutMs(0);
     ledWrite(true);
     delay(1000);
     ledWrite(false);

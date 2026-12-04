@@ -157,6 +157,17 @@ class CommunicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(self.bridge.stats.forwarded, 3)
         self.assertEqual(stats.gaps, {})
 
+    async def test_frame_without_envelope_is_forwarded(self) -> None:
+        # At MTU 247 a whole frame fits one notification and the collar sends it
+        # bare, without the 0x01/0x02 chunk envelope.
+        await self.transport.queue.put(bytes.fromhex(golden.TEMPERATURE_HEX))
+        await self.wait_until(lambda: self.receiver.stats.frames >= 1)
+
+        self.assertEqual(self.receiver.stats.counts.get("temperature"), 1)
+        self.assertAlmostEqual(
+            self.receiver.stats.last["temperature"]["ambient_c"], 23.45, places=2
+        )
+
     async def test_receiver_stores_frames_and_sessions(self) -> None:
         await self.push(golden.IMU_HEX)
         await self.push(golden.TEMPERATURE_HEX)
